@@ -6,6 +6,7 @@
 | 0.2 | 2026-12-27 | Claude（設計担当） | 未承認 | レビュー（2026-12-27、1 回目）の指摘 11 件（Major 2・Minor 9）を反映（§11）。スキーマの UT（UT-AU-053）、ログの UT（UT-AU-054）、表示名の文字の制限（UT-AU-055・121）、要件の追跡表（§9.1）を追加 |
 | 0.3 | 2026-12-27 | Claude（設計担当） | 未承認 | レビュー（2026-12-27、2 回目）の指摘 10 件（Major 3・Minor 7）を反映（§11 の 12〜21）。UT の PR の割り当てを直し（UT-AU-016・105・119 を移す）、UT-AU-056・057・122〜124 を追加。`/api/health/db` の 503 の形を `{status, code}` に決めた。表示名の不可の文字に U+061C を足し、文字列でないときの `reason` を `required` に決めた |
 | 0.4 | 2026-12-27 | Claude（設計担当） | 未承認 | レビュー（2026-12-27、3 回目）の指摘 7 件（Major 1・Minor 6）を反映（§11 の 22〜28）。`write-origin.ts` を直接呼ぶ UT-AU-058（PR-3）と、`AuthProvider` の UT-AU-125（PR-5）を追加。`AuthProvider` は自分からは `/api/me` を読まないと決めた。`src/api.ts` の共通の関数 `request` と `handleApiError` の置き場所を決めた。PR-5 で既存の `main.test.tsx` を改める |
+| 0.5 | 2026-12-27 | Claude（設計担当） | 未承認 | レビュー（2026-12-27、4 回目）の指摘 5 件（Major 1・Minor 4）を反映（§11 の 29〜33）。CI の E2E の前に `.dev.vars.example` を `.dev.vars` に写す手順（§2.1 #34・#38・#39）、予期しない例外を 500 `internal` にする `app.onError`（#15・§3.3・§5）と UT-AU-059（PR-4）、知らないパスの文言 `notFound`（§4.6・§4.7）を追加。UT-AU-118 の履歴の積み方と、UT の `BETTER_AUTH_URL` を https のダミーで上書きすること（#35）を決めた |
 
 - 対応要件: FR-001（Google ログイン）、FR-002（許可アドレスの制限）、FR-003（許可アドレスの管理。毎回のリクエストでの判定だけ）、FR-004（初回の同意と表示名）、FR-005（ログアウト）、NFR-002（認証の順番・Cookie・入力の検証）、NFR-005（保存しない個人情報）、HNS-043 (5)(6)
 - 対応基本設計: `docs/design/basic-design.md` 版 1.0（承認済み）の §1.3・§1.4・§3.1〜3.2・§4.1〜4.3・§5・§6・§7.2・§8・§11（U-01 = A、U-06、U-10、C-02）、`docs/decisions/ADR-0003-authentication.md`
@@ -54,8 +55,8 @@
 | 12 | `worker/middleware/onboarding.ts` | 新 | ④ 同意前なら、`GET /api/me` と `POST /api/me/onboarding` 以外は 403 | `requireOnboarded` | FR-004 |
 | 13 | `worker/routes/me.ts` | 新 | API-010・API-011 | `meRoutes`（Hono） | FR-004, FR-032（運営者か） |
 | 14 | `worker/scheduled.ts` | 新 | `verification` の期限切れの行を消す定時の処理 | `deleteExpiredVerifications(db, now)`、`scheduled` | C-02, NFR-004 |
-| 15 | `worker/errors.ts` | 新 | エラーの応答を 1 か所で作る | `errorResponse(c, status, code)` | §4.2（エラーの形） |
-| 16 | `worker/app.ts` | 変 | ミドルウェアの順番（§3.3）とルートの登録。PR-3 では `noStore` と `/api/auth` の登録だけ。PR-4 で、404 の形を `{ status: "error", code: "not_found" }` に、`/api/health/db` の 503 の形を `{ status: "error", code: "internal" }`（`errorResponse`。基本設計 §4.2 のエラーの形）に改める | `app` | FR-002, NFR-002 |
+| 15 | `worker/errors.ts` | 新 | エラーの応答を 1 か所で作る。**PR-4** で、予期しない例外（① の `getSession` が D1 のエラーで投げた例外など）を受ける `handleUnexpectedError` を足す: 500 で `{ "status": "error", "code": "internal" }`（基本設計 §4.2 の形）を返し、ログは `console.error("unexpected error")` の決まった文 1 つだけ（例外の本文・スタック・要求の URL・メールアドレスなどは出さない）。`app.ts`（#16）で `app.onError` に登録する | `errorResponse(c, status, code)`（PR-3）、`handleUnexpectedError(err, c)`（PR-4） | §4.2（エラーの形）, HNS-043 (6) |
+| 16 | `worker/app.ts` | 変 | ミドルウェアの順番（§3.3）とルートの登録。PR-3 では `noStore` と `/api/auth` の登録だけ。PR-4 で、404 の形を `{ status: "error", code: "not_found" }` に、`/api/health/db` の 503 の形を `{ status: "error", code: "internal" }`（`errorResponse`。基本設計 §4.2 のエラーの形）に改め、`app.onError(handleUnexpectedError)`（#15）を登録する | `app` | FR-002, NFR-002 |
 | 17 | `worker/index.ts` | 変 | `scheduled` を足す | `default { fetch, scheduled }` | C-02 |
 | 18 | `shared/api.ts` | 変 | `ErrorCode`、`ErrorResponse`、`MeResponse`、`OnboardingRequest`、`OnboardingResponse` の型。`DbHealthResponse` の失敗の側を `ErrorResponse` に替える（PR-4）。`ErrorCode`・`ErrorResponse` は `errors.ts`（#15）が使うので PR-3 で、ほかは PR-4 で足す | ― | FR-004, §4.2 |
 | 19 | `shared/text.ts` | 新 | 見た目の文字数と UTF-8 のバイト数（§4.3 の共通の数え方。ほかの入力の規則でも使う） | `countGraphemes(text)`、`utf8ByteLength(text)` | NFR-002 |
@@ -69,15 +70,16 @@
 | 27 | `src/pages/WelcomePage.tsx` | 新 | SCR-03 | ― | FR-004 |
 | 28 | `src/pages/HomePage.tsx` | 新 | SCR-04 の仮の画面（FR-013 の PR で置き換える）。いまの `App.tsx` の「API の状態」の表示を移す | ― | ― |
 | 29 | `src/components/Header.tsx` | 新 | SCR-15。この範囲ではアプリ名とログアウトのボタンだけ（ほかのメニューは各機能の PR で足す） | ― | FR-005 |
-| 30 | `src/App.tsx` | 変 | ルーティング（§4.6）。`AuthProvider` で全体を包む | `App` | FR-001〜005 |
+| 30 | `src/App.tsx` | 変 | ルーティング（§4.6）。`AuthProvider` で全体を包む。知らないパス（`*`）で文言 `notFound`（§4.7）を出す小さな部品も、別のファイルにせず **この中に置く**（PR-5） | `App` | FR-001〜005 |
 | 31 | `src/main.tsx` | 変 | `BrowserRouter` で `App` を包む。**PR-5 で既存の `main.test.tsx` を改める**: いまの UT は `./api` の `fetchHealth` だけを偽物にして `health-status` を待つので、PR-5 で `/` が門番の下になると失敗する。改めた UT は `./api` の `fetchMe` を 401 の `ApiError` を投げる偽物にし、`#root` に SCR-01（「Google でログイン」）が描かれるのを待つ（UT-AU-124）。`#root` がないときに例外を投げる分岐の UT は残す | ― | ― |
 | 32 | `src/i18n/messages.ts` | 変 | 画面の文言とエラーの `code` の文言を足す（§4.7） | ― | FR-043 |
 | 33 | `wrangler.jsonc` | 変 | 環境ごとの `vars`（`GOOGLE_CLIENT_ID`・`BETTER_AUTH_URL`）と、`triggers.crons`（§2.5）。シークレットは書かない | ― | §6.5, C-02 |
-| 34 | `.dev.vars.example` | 変 | ローカル用の見本（値はダミー、アドレスは `@example.com`） | ― | NFR-F05, HNS-043 (5) |
-| 35 | `vitest.worker.config.ts` | 変 | テスト用のバインディング（ダミーの秘密の値と `@example.com` の許可アドレス）を miniflare に渡す | ― | ― |
+| 34 | `.dev.vars.example` | 変 | ローカル用の見本。`BETTER_AUTH_SECRET`・`GOOGLE_CLIENT_SECRET`・`ALLOWED_EMAILS`・`ADMIN_EMAILS` を **コメントにせず値を入れて** 書く（`cp` するだけで開発サーバーと CI の E2E（#38・#39）が動くように）。秘密の 2 つの値は、**明らかにダミーと分かり、gitleaks に引っかからない形**（同じ文字の繰り返しなどの乱雑さのない値。例: `x` を 32 個。長さは Better Auth が求める長さ以上。要確認 C-02）にし、本物の秘密情報は入れない。gitleaks の除外の設定（allowlist）は足さない。アドレスは `member@example.com`・`admin@example.com` だけ。`GOOGLE_CLIENT_ID`・`BETTER_AUTH_URL` は `wrangler.jsonc`（#33）にあるので書かない。PR-3 で改め、PR-3 の CI のシークレットスキャンが成功することで確かめる | ― | NFR-F05, HNS-043 (5) |
+| 35 | `vitest.worker.config.ts` | 変 | テスト用のバインディング（ダミーの秘密の値と `@example.com` の許可アドレス）を miniflare に渡す。**`BETTER_AUTH_URL` も https のダミー（例: `https://app.example.test`。`.test` は実在しない予約済みの名前）で上書きする**（`wrangler.jsonc` のローカル用の値は `http://localhost:5173` で、そのままでは UT-AU-014 の `Secure`・`__Secure-` の確認が失敗するため）。`http:` の場合は UT-AU-051 が別の `env` のオブジェクトで確かめる。UT の要求の `Origin` は、この値の origin を使う | ― | NFR-002 |
 | 36 | `vitest.client.config.ts` | 変 | テストの対象に `shared/**/*.test.ts` を足す（いまは `src/` のテストしか動かず、`shared/` を 100% にできないため）。カバレッジの `exclude` に `shared/**/*.test.ts` を足す（CX-1）。**PR-3** で入れる（PR-3 の `shared/auth.ts` を UT-AU-122 で 100% にするため。PR-4 の `shared/` の UT もこれで動く） | ― | NFR-006 |
 | 37 | `test/auth-helpers.ts` | 新 | Worker の UT 用: Google の偽物（トークンの交換の応答）、ログインの一連の操作、行数の数え上げ、決まった SQL だけを失敗させる D1 の偽物（CX-1） | `mockGoogle(options)`、`signIn(env, email, options)`、`countRows(table)`、`failingDb(db, match)`（`match(sql)` が true の SQL だけ例外を投げ、ほかは本物の D1 に渡す。ログインの確認は本物の D1 で通るので、ログインした状態で D1 のエラーの分岐を通せる） | ― |
-| 38 | `e2e/smoke.spec.ts`、`docker-compose.yml` の healthcheck | 変 | 基本設計 §1.4 #2 のとおり、`/api/health` ではなく `/` の 200 で確かめる。**PR-4**（`/api/health` を 401 にする PR）で、既存の E2E「loads the page and shows a healthy API」を「`/` が 200」と「`/api/health` が 401」（E2E-AU-02）に改め、既存の E2E「the DB health endpoint answers from local D1」も「`/api/health/db` が 401」（E2E-AU-02）に改める（どちらも、そのままでは PR-4 で失敗するため）。healthcheck も PR-4 で `/` に替える。「ログインしていないと SCR-01 に移る」（E2E-AU-01）と SCR-02 の文言（E2E-AU-03）は、画面を作る **PR-5** で足す | ― | FR-002 |
+| 38 | `e2e/smoke.spec.ts`、`docker-compose.yml` の healthcheck、`playwright.config.ts` | 変 | 基本設計 §1.4 #2 のとおり、`/api/health` ではなく `/` の 200 で確かめる。**PR-4**（`/api/health` を 401 にする PR）で、既存の E2E「loads the page and shows a healthy API」を「`/` が 200」と「`/api/health` が 401」（E2E-AU-02）に改め、既存の E2E「the DB health endpoint answers from local D1」も「`/api/health/db` が 401」（E2E-AU-02）に改める（どちらも、そのままでは PR-4 で失敗するため）。healthcheck と `playwright.config.ts` の `webServer.url`（開発サーバーの起動を待つ URL。いまは `/api/health`）も PR-4 で `/` に替える。**E2E は `.dev.vars` を前提にする**: PR-4 から `/api/health` が ① の `getSession` を通り、`BETTER_AUTH_SECRET`・`GOOGLE_CLIENT_SECRET` が未設定だと 401 ではなく 500 になって E2E-AU-02 が失敗するため、E2E の前に `cp .dev.vars.example .dev.vars`（`apps/web/` で）を行う。CI では #39 の手順に入れ、ローカルでは CLAUDE.md の「コマンド」の E2E の行に書き足す（どちらも PR-4）。`.dev.vars` 自体はコミットしない（`.gitignore` の既存の除外のまま。CI で作ったものもジョブの中だけで使い捨てる）。「ログインしていないと SCR-01 に移る」（E2E-AU-01）と SCR-02 の文言（E2E-AU-03）は、画面を作る **PR-5** で足す | ― | FR-002 |
+| 39 | `/.github/workflows/ci.yml`（リポジトリの直下からのパス） | 変 | **PR-4** で、`e2e` のジョブの `pnpm test:e2e` の前に、`.dev.vars.example` を `.dev.vars` に写す手順（`cp apps/web/.dev.vars.example apps/web/.dev.vars`）を足す（#38）。GitHub のシークレットは使わない（値はダミーで足りるため）。`quality` のジョブは変えない（Worker の UT は #35 のバインディングで動く） | ― | FR-002, NFR-F05 |
 
 - テストのファイル（`*.test.ts`・`*.test.tsx`）は、上の各ファイルの隣に置く（既存のやり方と同じ）。
 - 運営者の判定のミドルウェア（基本設計 §4.2 の ⑤）は、運営者の API（FR-030〜032）の PR で `worker/middleware/admin.ts` として作る。判定に使う `isAdminEmail` は本書の範囲で作る（API-010 の「運営者か」に使うため）。
@@ -294,6 +296,7 @@ flowchart TD
 5. `app.use("*", requireOnboarded)`（④）
 6. `app.route("/me", meRoutes)`、既存の `/health`・`/health/db`、以降の機能の API
 7. `app.notFound(...)` → 404 `not_found`
+8. `app.onError(handleUnexpectedError)`（§2.1 #15。PR-4）→ 500 `internal`。① の `getSession` が D1 のエラーで例外を投げたときなど、各ルートで受け止めていない例外はすべてここに来る。`noStore`（1）は例外のときの応答にも付ける
 
 - ① の `getSession` は、期限の延長が起きると新しい `Set-Cookie` を返す。それを応答に引き継ぐ（Better Auth の `getSession` の、応答のヘッダーを返す書き方。要確認 C-02）。
 - 「ログインしていない要求は、ルートがなくても 401」になる（例: `GET /api/does-not-exist` は、ログインなしで 401、ログインして同意済みで 404）。
@@ -404,6 +407,7 @@ sequenceDiagram
 | `/not-invited` | SCR-02 | なし（公開）。API を呼ばない（`refresh()` も呼ばない） |
 | `/welcome` | SCR-03 | `RequireAuth`（ログインなし → `/login`）。同意済みなら `/` に移る |
 | `/` | SCR-04（仮） | `RequireAuth` + `RequireOnboarding`（同意前 → `/welcome`） |
+| `*`（知らないパス） | 文言 `notFound`（§4.7）だけを出す。画面の ID はない。部品は `src/App.tsx` の中に置く（§2.1 #30。PR-5） | `RequireAuth` だけ（ログインなし → `/login`）。`RequireOnboarding` は付けない（PR-5 の時点では `/welcome` がないので、付けると同意前の人が `/welcome` → `*` → `/welcome` と移り続けるため） |
 | そのほか | 各機能の PR で足す。どれも `RequireAuth` + `RequireOnboarding` の下に置く | |
 
 `AuthProvider` の動き: 全体を包むが、**自分からは `/api/me` を読まない**（初めの状態は「未確認」）。`/api/me` を読むのは、`RequireAuth` と SCR-01 が表示のときに `refresh()` を呼んだときだけ。だから、門番のない SCR-02（`/not-invited`）を開いても API は 1 本も呼ばれない。
@@ -422,7 +426,7 @@ sequenceDiagram
 
 ### 4.7 足す文言（`src/i18n/messages.ts`。日本語だけ。§1.4 #3 の変更のあと）
 
-`loginTitle`、`loginWithGoogle`、`loginStartFailed`、`termsLink`、`privacyLink`、`notInvitedTitle`、`notInvitedBody`、`backToLogin`、`welcomeTitle`、`welcomeLead`、`agreeTerms`、`displayNameLabel`、`displayNameHelp`、`displayNameRequired`、`displayNameInvalidChar`（「改行や、文字の向きを変える記号などは使えません」）、`displayNameTooLong`、`displayNameTooManyBytes`、`welcomeSubmit`、`logout`、`logoutFailed`、`loading`、`connectionError`、`retry`、`errorInvalidInput`、`errorUnknown`。
+`loginTitle`、`loginWithGoogle`、`loginStartFailed`、`termsLink`、`privacyLink`、`notInvitedTitle`、`notInvitedBody`、`backToLogin`、`welcomeTitle`、`welcomeLead`、`agreeTerms`、`displayNameLabel`、`displayNameHelp`、`displayNameRequired`、`displayNameInvalidChar`（「改行や、文字の向きを変える記号などは使えません」）、`displayNameTooLong`、`displayNameTooManyBytes`、`welcomeSubmit`、`logout`、`logoutFailed`、`loading`、`connectionError`、`retry`、`errorInvalidInput`、`errorUnknown`、`notFound`（「ページが見つかりません」。知らないパスで出す。§4.6。PR-5）。
 
 ## 5. エラー処理
 
@@ -439,11 +443,12 @@ sequenceDiagram
 | API-011 の二重送信 | 409 `conflict` | 1 回目だけ | 出さない |
 | D1 のエラー（me・onboarding） | 500。応答は `{ status: "error", code: "internal" }`（中身を出さない） | しない | `"me route failed"` などの決まった文と、エラーの種類だけ。メール・表示名は出さない |
 | D1 のエラー（API-091 `/api/health/db`） | 503。応答は `{ status: "error", code: "internal" }`（基本設計 §4.2 の形。中身を出さない） | しない | 既存のとおり `"DB health check failed"` とエラー |
+| ① の `getSession` が D1 のエラーで例外を投げた、ほか各ルートで受け止めていない例外 | 500。`app.onError` の `handleUnexpectedError`（§2.1 #15・§3.3 の 8）が `{ status: "error", code: "internal" }` を返す（`Cache-Control: no-store` つき） | しない | 決まった文 `"unexpected error"` だけ。例外の本文・スタック・要求の URL・メールアドレスは出さない（UT-AU-059） |
 | 定時の削除の失敗 | ― | ― | `"verification cleanup failed"` |
 | 画面: 通信の失敗 | 「接続できません」と再読み込み | ― | ― |
 
 - `internal` も §4.5 の `ErrorCode` に入れる。
-- 秘密の値（`BETTER_AUTH_SECRET` など）が未設定のとき: `ALLOWED_EMAILS` が空か未設定なら **だれも許可しない**（閉じた側に倒す）。`BETTER_AUTH_SECRET`・`GOOGLE_CLIENT_SECRET` が未設定なら、Better Auth がエラーにする（ログインできないだけで、データは出ない）。
+- 秘密の値（`BETTER_AUTH_SECRET` など）が未設定のとき: `ALLOWED_EMAILS` が空か未設定なら **だれも許可しない**（閉じた側に倒す）。`BETTER_AUTH_SECRET`・`GOOGLE_CLIENT_SECRET` が未設定なら、Better Auth がエラーにする（`/api/auth/*` 以外では §3.3 の 8 で 500 `internal`。ログインできないだけで、データは出ない）。ローカルと CI の E2E では、これを避けるため `.dev.vars.example` を `.dev.vars` に写す（§2.1 #34・#38・#39）。
 
 ## 6. テスト観点（UT で確認する正常系・異常系・境界値）
 
@@ -470,7 +475,7 @@ sequenceDiagram
 | UT-AU-011 | hooks | 正常 | `session.update.before`: `ipAddress`・`userAgent` に値あり | `null` にする | NFR-005 |
 | UT-AU-012 | ログイン | 正常 | API-001 の応答の Google の URL | 送り先が `https://accounts.google.com`、`scope` が `openid email` だけ（`profile` がない）、`prompt=select_account`。`verification` が 1 行増える | FR-001, NFR-005 |
 | UT-AU-013 | ログイン | 正常 | 許可アドレスでの 1 回目のログイン（要求に `CF-Connecting-IP`・`X-Forwarded-For`・`User-Agent` を付け、Google の偽物は名前・画像・トークン 3 種を返す） | 302 で `Location: /`。`user`・`account`・`session` が 1 行ずつ。`user.name = ''`、`user.image` は空、`account` のトークン・有効期限・`scope` は空、`session.ip_address`・`user_agent` は空。ID は UUID の形。`session.expires_at` は今から 7 日後（±1 分） | FR-001, NFR-005（基本設計 §5.3 受入基準 1） |
-| UT-AU-014 | ログイン | 正常 | UT-AU-013 の `Set-Cookie` | `HttpOnly`・`Secure`・`SameSite=Lax`、名前が `__Secure-` で始まる（テストの `BETTER_AUTH_URL` は `https:`） | NFR-002 |
+| UT-AU-014 | ログイン | 正常 | UT-AU-013 の `Set-Cookie` | `HttpOnly`・`Secure`・`SameSite=Lax`、名前が `__Secure-` で始まる（テストの `BETTER_AUTH_URL` は https のダミーで上書きする。§2.1 #35） | NFR-002 |
 | UT-AU-015 | ログイン | 正常 | **2 回目のログイン**（同じ Google アカウント。偽物は 1 回目と違う新しいトークンを返す） | `user`・`account` は 1 行のまま、`session` は 2 行。UT-AU-013 と同じ列がすべて空のまま。新しい `session` の行も空 | FR-001, NFR-005（受入基準 2） |
 | UT-AU-016 | セッション | 正常 | 期限の延長: `session` の行の `expires_at` を「今 + 6 日 − 1 分」に書き換えてから、IP・UA を付けて `GET /api/me` | 200。`expires_at` が今から 7 日後に延びる。`ip_address`・`user_agent` は空のまま。応答に新しい `Set-Cookie` がある（`/api/me`・`requireMember`・`Set-Cookie` の引き継ぎが入る **PR-4** で行う） | FR-001, NFR-005（受入基準 3） |
 | UT-AU-017 | ログイン | 異常 | 許可していないアドレスでの 1 回目のログイン | 302 で `Location` のパスが `/not-invited`。`user`・`account`・`session` の行数が変わらない | FR-002, NFR-005（受入基準 4） |
@@ -515,6 +520,7 @@ sequenceDiagram
 | UT-AU-056 | ログアウト | 正常 | UT-AU-045 と同じ手順でログアウトしたあと、同じ Cookie で `GET /api/me` | 401 `unauthorized` | FR-005 |
 | UT-AU-057 | health | 正常・異常 | 既存の `worker/app.test.ts` の UT を、ログインして同意した状態に改める（§3.3）: `GET /api/health`／`GET /api/health/db`（`app_meta` が 0 行・2 行）／`app_meta` を読む SQL だけが失敗する DB（`failingDb`）で `GET /api/health/db`／`GET /api/does-not-exist` | 200 `{status:"ok"}`／200 `{status:"ok", appMetaRows: 0}`・`appMetaRows: 2`／503 `{status:"error", code:"internal"}`（エラーの中身が本文にない。`console.error` が `"DB health check failed"` とエラーで 1 回）／404 `{status:"error", code:"not_found"}` | NFR-002, FR-002 |
 | UT-AU-058 | write-origin | 正常・異常・境界 | **直接呼ぶ**（PR-3。§4.1）: `isJsonContentType` に `undefined`／`""`／`"application/json"`／`"application/json; charset=utf-8"`／`" Application/JSON ;charset=UTF-8"`／`"text/plain"`／`"application/jsonp"`／`"application/json-patch+json"`。`checkWriteOrigin` だけを登録したテスト用の小さな Hono のアプリ（テストのファイルの中で作る。CX-1）に、`GET`・`HEAD`（`Origin`・`Content-Type` なし）／`POST` で `Origin: null`／`POST` で正しい `Origin`・`Content-Type` なし／`POST` で正しい `Origin`・`application/json` | false／false／true／true／true／false／false／false。`GET`・`HEAD` はそのまま次に渡る（200）／403 `forbidden`／415 `invalid_input`／次に渡る（200） | NFR-002 |
+| UT-AU-059 | errors（`app.onError`） | 異常 | ログインして同意した利用者で、`session` を読む SQL（`session` の表を読むもの）だけが失敗する DB（`failingDb`。投げる例外の文はテスト用の決まった文で、テストのメールアドレスを含める）を `env` に渡して `GET /api/me`（ログインは本物の D1 で済ませておく）。PR-4 | 500 `{status:"error", code:"internal"}`、`Cache-Control: no-store`。本文に例外の文がない。`console.error` が 1 回だけ、引数は `"unexpected error"` の 1 つだけ（例外の文・メールアドレスを含まない）。`user`・`session` の行が変わらない | HNS-043 (6), NFR-002 |
 
 ### 6.2 画面・共通（`shared/`）の UT
 
@@ -540,8 +546,8 @@ sequenceDiagram
 | UT-AU-115 | SCR-03 | 正常 | 同意済みで `/welcome` を開く | `/` に移る | FR-004 |
 | UT-AU-116 | SCR-15 | 正常 | 「ログアウト」→ `signOut` 成功 | ログインの状態とデータが消え、`/login` に移る（`replace`） | FR-005 |
 | UT-AU-117 | SCR-15 | 異常・境界 | `signOut` が 通信の失敗／500／401／400（セッション切れなど 4xx） | 通信の失敗・500: 「ログアウトできませんでした」。ログインの状態は残り、画面は移らない／401・400: 成功と同じく、ログインの状態とデータが消え、`/login` に移る（`replace`）。§3.5 の 3・4 | FR-005 |
-| UT-AU-118 | 戻るボタン | 正常 | `MemoryRouter` で `/` → ログアウト → 履歴を戻って `/`（`/api/me` は 401） | `/login` に移り、前の画面のデータ（仮の画面の表示）が出ない | FR-005 |
-| UT-AU-124 | `App`・`main.tsx` | 正常・異常 | PR-5 の時点のルート（`/login`・`/not-invited`・`/`）／知らないパス／`main.tsx` の描画（既存の `main.test.tsx` を改める。§2.1 #31: `./api` の `fetchMe` を 401 の `ApiError` を投げる偽物にする）／`#root` がない（既存の UT を残す） | それぞれの画面・門番。知らないパスは `RequireAuth` の下で 404 の文言。`main.tsx` は `BrowserRouter` の下に `App` を描き、`#root` に SCR-01（「Google でログイン」）が出る／`Root element #root was not found` の例外 | FR-001, FR-002, FR-005 |
+| UT-AU-118 | 戻るボタン | 正常 | `MemoryRouter` を `initialEntries: ["/", "/"]`・`initialIndex: 1` で開く（戻り先の `/` を先に積む。ログアウトの `navigate("/login", { replace: true })` は今の `/` を置き換えるので、`/` だけの履歴では戻って `/` にならないため）。最初の `/api/me` は 200 の同意済み → ログアウト（今の項目が `/login` に置き換わる）→ `navigate(-1)` で履歴を戻って `/`（このときの `/api/me` は 401） | `/login` に移り、前の画面のデータ（仮の画面の表示）が出ない | FR-005 |
+| UT-AU-124 | `App`・`main.tsx` | 正常・異常 | PR-5 の時点のルート（`/login`・`/not-invited`・`/`）／知らないパス／`main.tsx` の描画（既存の `main.test.tsx` を改める。§2.1 #31: `./api` の `fetchMe` を 401 の `ApiError` を投げる偽物にする）／`#root` がない（既存の UT を残す） | それぞれの画面・門番。知らないパスは `RequireAuth` の下で文言 `notFound`（§4.7。ログインなしなら `/login`）。`main.tsx` は `BrowserRouter` の下に `App` を描き、`#root` に SCR-01（「Google でログイン」）が出る／`Root element #root was not found` の例外 | FR-001, FR-002, FR-005 |
 | UT-AU-125 | `AuthProvider` | 正常・異常 | `AuthProvider` だけを描いて `useAuth()` を読む部品を置く／`refresh()` で `/api/me` が 200 同意前・200 同意済み・401・500・通信の失敗／メンバーの状態で `clear()` | 描いただけでは `fetch` が呼ばれず、状態は「未確認」／それぞれ「同意前」「メンバー」「ログインなし」「接続できない」「接続できない」（読んでいる間は「読み込み中」）／「ログインなし」になり、持っているデータ（`displayName` など）が消える | FR-002, FR-005 |
 | UT-AU-119 | `App` | 正常 | PR-6 で `/welcome` を足したあとの、ルートの表（§4.6）のすべてのパス | それぞれの画面・門番（`/welcome` は `RequireAuth` の下の SCR-03） | FR-001〜005 |
 | UT-AU-120 | `HomePage`（仮） | 正常・異常 | 既存の `App.test.tsx` の「API の状態」の UT を移す | 既存と同じ | ― |
@@ -554,7 +560,7 @@ sequenceDiagram
 | E2E-AU-02 | `GET /api/health`・`/api/health/db` | 401 | FR-002 |
 | E2E-AU-03 | `/not-invited` を開く | 決まった文言 | FR-002 |
 
-- E2E-AU-02 は PR-4 で、既存の E2E を改めて作る。E2E-AU-01・03 は PR-5 で足す（§2.1 #38）。
+- E2E-AU-02 は PR-4 で、既存の E2E を改めて作る。E2E-AU-01・03 は PR-5 で足す（§2.1 #38）。どれも `.dev.vars.example` を `.dev.vars` に写してから動かす（CI は §2.1 #39。写さないと秘密の値が未設定で 500 になる）。
 - ログインした状態の E2E（U-05、`phase-integration-test`）の確認項目に、次の 2 つを入れる:
   1. **実際のブラウザの戻るボタン**（FR-005 の受入基準「ログアウト後、戻るボタンでもデータが表示されない」）: ログイン → SCR-04 でデータが見える → ログアウト → ブラウザの戻るボタン → SCR-04 のデータが見えず SCR-01 に移る。UT-AU-118（`MemoryRouter` の履歴）だけでは足りない（ブラウザの戻る・進むのキャッシュ（bfcache）や `Cache-Control: no-store` の効きは jsdom で確かめられない）ため。
   2. **ログイン後 `GET /api/health/db` が 200**（基本設計 §1.4 #2「DB の確認は E2E でログインしてから行う」）。PR-4 で既存の E2E を `/api/health/db` が 401（E2E-AU-02）に改めたので、D1 につながることの E2E での確認は、ここで行う。
@@ -576,6 +582,7 @@ sequenceDiagram
   - **`worker/db/schema.ts` の遅れて呼ばれる関数**: 外部キーの `references(() => user.id)` と、索引・一意を書く `(t) => [...]` は、Drizzle の中でマイグレーションの生成やスキーマの読み取りのときに初めて呼ばれる。UT でテーブルを使うだけでは呼ばれず、関数のカバレッジが 100% にならない。そこで UT-AU-053 で、テーブルごとに `getTableConfig` を呼んで（外部キーは `reference()` も呼ぶ）これらの関数を通し、同時に §2.4 の外部キー・一意・索引と照合する。照合するので、期待値を検証しない UT にはならない（`getTableConfig` の戻り値の形は要確認 C-14）
   - **`authLogger`**: Better Auth は `level: "error"` の設定のもとで、エラーのときにしかロガーを呼ばない。ログインの UT だけでは `level` の分岐の一部と、追加の引数を捨てる処理が通らないため、UT-AU-054 で `authLogger` を直接呼んで、`level` のすべての分岐を通す。`authLogger.log(level, message, ...args)` は、`level` が `error` のときだけ `console.error(sanitizeLogMessage(message))` を 1 回呼び、追加の引数は出さない（メールアドレスを含むオブジェクトが渡されうるため。HNS-043 (6)）。ほかの `level` では何もしない
   - **`worker/middleware/write-origin.ts`**: PR-3 では `/api/auth/*` の書き込みの 2 本（POST）にしか付かないので、GET・HEAD を通す分岐と `Content-Type` なしの分岐が、全体に登録する PR-4 まで通らない。PR-3 で UT-AU-058 が `isJsonContentType`・`checkWriteOrigin` を直接呼んで通す（PR-4 の UT-AU-031〜034 は、全体の順番の中で効くことを確かめる）
+  - **`worker/errors.ts` の `handleUnexpectedError`**: ルートが受け止めていない例外のときにしか呼ばれないので、UT-AU-059 で `failingDb` を使って ① の `getSession` を失敗させて通す（PR-4）
   - **`src/api.ts`**: 2xx 以外の扱いは共通の関数 `request` の 1 か所だけに書き（§2.1 #22）、UT-AU-104 で通す。加えて、`startGoogleSignIn`・`signOut` が 4xx・5xx を受けたときも UT-AU-106・123 で確かめる
   - **`src/auth/AuthProvider.tsx`**: 状態の分かれ方と `clear()` は UT-AU-125、`handleApiError` は UT-AU-108 で通す
   - `getAuth` の「1 つにまとめる」の分岐は UT-AU-051 で、`BETTER_AUTH_URL` が `http:`／`https:` の分岐は UT-AU-014・051 で通す。
@@ -601,8 +608,8 @@ sequenceDiagram
 | 1 | `feat/FR-001-auth-schema` | FR-001, FR-004, NFR-005, C-02 | §2.1 #1・2・14・17・33（`triggers` だけ）。テーブル 4 つとマイグレーション、期限切れの `verification` の定時の削除 | UT-AU-047・048・**053**（`getTableConfig` で外部キー・一意・索引を §2.4 と照合。`schema.ts` の関数のカバレッジ 100% もこれで満たす）。生成した SQL が §2.4 と一致（レビュー）。CI 成功、カバレッジ 100% | ― |
 | 2 | `feat/FR-002-allowlist-hooks` | FR-002, FR-003, NFR-005, HNS-043 (5)(6) | §2.1 #3〜6。許可アドレスの判定、フックの中身（純粋な関数）、ログの置き換え。`better-auth` をまだ入れない（型は自前で最小限に書く） | UT-AU-001〜011・049・054。CI 成功、カバレッジ 100% | 1 |
 | 3 | `feat/FR-001-better-auth` | FR-001, FR-002, FR-005, NFR-002, NFR-005 | `better-auth` を入れる。§2.1 #7・8・9・10・15・16（`noStore` と `/api/auth` の部分）・18（`ErrorCode`・`ErrorResponse` だけ）・21・33（`vars`）・34・35・36（`shared/**/*.test.ts` を画面の UT の対象に足す）・37。Google の偽物。**本書の要確認 C-02 をこの PR で照合し、結果を本書に反映する**。FND-008 の CPU 時間の実測: ログインの戻り（API-002。Google は偽物）と API-001 をローカルで測り、記録する（Better Auth を入れて最初に重くなる処理のため） | UT-AU-012〜015・017〜026・035（auth の分）・045（行と `Set-Cookie` まで）・046・050・051・**058**（`write-origin.ts` を直接呼ぶ。GET・HEAD・`Content-Type` なし・`Origin: null`）・122。CPU 時間の実測の記録。CI 成功、カバレッジ 100% | 2 |
-| 4 | `feat/FR-002-auth-middleware` | FR-002, FR-003, FR-004, NFR-002 | §2.1 #11・12・16（全体の順番、404 と 503 の形）・18（残りと `DbHealthResponse`）・19・20・13（API-010・011）。`/api/health`・`/api/health/db` をログイン必須に。既存の `worker/app.test.ts`（health の 200・行数・503、404）をログインして同意した状態の UT（UT-AU-057）に、`worker/index.test.ts` を UT-AU-052 に改める（§3.3）。既存の E2E 2 本を E2E-AU-02 と「`/` が 200」に改め、docker の healthcheck を `/` に替える（#38）。FND-008 の CPU 時間の実測（ログインの確認と D1 を含む API、**ログインの戻り（API-002）**）をローカルで行い記録する（PR-3 の値と比べる） | UT-AU-016・027〜044・052・055〜057・101・102・121、E2E-AU-02 と「`/` が 200」。CPU 時間の実測の記録。CI（E2E を含む）成功、カバレッジ 100% | 3 |
-| 5 | `feat/FR-001-login-screens` | FR-001, FR-002, FR-005 | `react-router` を入れる。§2.1 #22（共通の関数 `request`・me・sign-in・sign-out）・23〜26・28〜32。SCR-01・02・15（ログアウト）と門番。既存の `main.test.tsx` を改める（#31。`fetchHealth` だけの偽物では失敗するため）。この時点では `/welcome` のルートがなく、同意前の人は知らないパスの 404 の文言になる（PR-6 で SCR-03 を足す。指示者にデプロイを頼むのは PR-6 のあと） | UT-AU-103・104・106〜111・116〜118・120・123〜125、E2E-AU-01（ログインしていないと SCR-01 に移る）・03。CI 成功、カバレッジ 100% | 4（0 が先にマージされていること） |
+| 4 | `feat/FR-002-auth-middleware` | FR-002, FR-003, FR-004, NFR-002 | §2.1 #11・12・15（`handleUnexpectedError`）・16（全体の順番、404 と 503 の形、`app.onError`）・18（残りと `DbHealthResponse`）・19・20・13（API-010・011）・39（CI の E2E の前に `.dev.vars` を作る）。`/api/health`・`/api/health/db` をログイン必須に。既存の `worker/app.test.ts`（health の 200・行数・503、404）をログインして同意した状態の UT（UT-AU-057）に、`worker/index.test.ts` を UT-AU-052 に改める（§3.3）。既存の E2E 2 本を E2E-AU-02 と「`/` が 200」に改め、docker の healthcheck と `playwright.config.ts` の `webServer.url` を `/` に替える（#38）。E2E の前に `.dev.vars.example` を `.dev.vars` に写す手順を CI（#39）と CLAUDE.md に足す（`.dev.vars` はコミットしない）。FND-008 の CPU 時間の実測（ログインの確認と D1 を含む API、**ログインの戻り（API-002）**）をローカルで行い記録する（PR-3 の値と比べる） | UT-AU-016・027〜044・052・055〜057・**059**（`app.onError`）・101・102・121、E2E-AU-02 と「`/` が 200」（CI で `.dev.vars` を写してから動かす）。CPU 時間の実測の記録。CI（E2E を含む）成功、カバレッジ 100% | 3 |
+| 5 | `feat/FR-001-login-screens` | FR-001, FR-002, FR-005 | `react-router` を入れる。§2.1 #22（共通の関数 `request`・me・sign-in・sign-out）・23〜26・28〜32。SCR-01・02・15（ログアウト）と門番。既存の `main.test.tsx` を改める（#31。`fetchHealth` だけの偽物では失敗するため）。知らないパスの文言 `notFound`（§4.6・§4.7）の部品は #30 `App.tsx` の中に置く。この時点では `/welcome` のルートがなく、同意前の人は知らないパスの `notFound` の文言になる（PR-6 で SCR-03 を足す。指示者にデプロイを頼むのは PR-6 のあと） | UT-AU-103・104・106〜111・116〜118・120・123〜125、E2E-AU-01（ログインしていないと SCR-01 に移る）・03。CI 成功、カバレッジ 100% | 4（0 が先にマージされていること） |
 | 6 | `feat/FR-004-welcome` | FR-004 | §2.1 #22（onboarding）・27・30（`/welcome` のルートを `RequireAuth` の下に足す。UT-AU-119 の前提）・32。SCR-03。`docs/test/ut-report-auth.md`（テンプレートから。CI の URL・コミット・カバレッジの値） | UT-AU-105・112〜115・119。CI 成功、カバレッジ 100%。UT の報告書がある | 5 |
 
 - どの PR も、`docs/design/detailed/auth.md` と実装の差がないことをレビューで確かめる（phase-implement の出口条件）。PR-3 で要確認の結果に合わせて本書を直すときは、同じ PR に本書の改訂を入れる。
@@ -620,9 +627,9 @@ sequenceDiagram
 | FR-003 | 削除したアドレスは次のリクエストから拒否される（手順書のとおりの追加・削除は `operations` スキル） | UT-AU-002・019・030 | 2〜4 |
 | FR-004 | 同意しないとアプリを使えない。投稿には表示名だけが出る（投稿の表示は各機能の PR） | UT-AU-036〜042・055・102・105・107・112〜115・119・121 | 4〜6（UT-AU-107 は 5、105・112〜115・119 は 6） |
 | FR-005 | ログアウト後、戻るボタンでもデータが表示されない | UT-AU-045・046・056・116〜118・123・125。実際のブラウザの戻るボタンは U-05 の E2E（§6.3 の注の 1） | 3〜5（UT-AU-056 は 4）、U-05 |
-| NFR-002 | (1) ログインしていなければ `/api/auth/*` 以外の全 API が 401。Cookie は HttpOnly・Secure・SameSite。入力はサーバー側で検証 | UT-AU-014・024・027・028・031〜034・040・041・051・055・057・058 | 3・4（UT-AU-058 は 3） |
+| NFR-002 | (1) ログインしていなければ `/api/auth/*` 以外の全 API が 401。Cookie は HttpOnly・Secure・SameSite。入力はサーバー側で検証 | UT-AU-014・024・027・028・031〜034・040・041・051・055・057・058・059 | 3・4（UT-AU-058 は 3） |
 | NFR-005 | 上記以外の個人情報の列がない（残る列は空）。許可していないアドレスで利用者の行が増えない | UT-AU-006〜011・013・015〜019・023・053 | 1〜4（UT-AU-016 は 4） |
-| HNS-043 (5)(6) | 許可アドレスがリポジトリにない。ログを出す処理の UT でメールアドレスを出さない | UT-AU-044・049・050・054（(5) は CI の確認） | 2〜4（UT-AU-044 は 4） |
+| HNS-043 (5)(6) | 許可アドレスがリポジトリにない。ログを出す処理の UT でメールアドレスを出さない | UT-AU-044・049・050・054・059（(5) は CI の確認） | 2〜4（UT-AU-044・059 は 4） |
 
 ## 10. 要確認・未解決の一覧
 
@@ -630,7 +637,7 @@ sequenceDiagram
 
 | ID | 内容 | 本書の扱い |
 |---|---|---|
-| C-02（基本設計から引き継ぎ） | Better Auth の設定の項目名と動き: Google の既定の範囲に `profile` が入っているか、`disableDefaultScope`・`scope`・`prompt`・`mapProfileToUser`・`overrideUserInfoOnSignIn`、`account.updateAccountOnSignIn`、`accountLinking`、`user.additionalFields`、`advanced.ipAddress.disableIpTracking`・`useSecureCookies`・`defaultCookieAttributes`・`cookiePrefix`・`database.generateId`、`onAPIError.errorURL`、`rateLimit`、`telemetry`、`logger` の形。フックで `false` を返したときに `errorCallbackURL` へ移るか（`error` の値）、フックの引数の形。`getSession` で延長の `Set-Cookie` を受け取る書き方。ログインの成功のときに `verification` の行を消すか。必須の列（`account`・`verification`）。API-001 の応答の形。Google の ID トークンの署名を確かめるか（テストの作り方） | §2.2〜2.4・§3.3・§6 に想定を書いた。違えば同じ結果になる書き方に替える。UT の期待値は変えない |
+| C-02（基本設計から引き継ぎ） | Better Auth の設定の項目名と動き: Google の既定の範囲に `profile` が入っているか、`disableDefaultScope`・`scope`・`prompt`・`mapProfileToUser`・`overrideUserInfoOnSignIn`、`account.updateAccountOnSignIn`、`accountLinking`、`user.additionalFields`、`advanced.ipAddress.disableIpTracking`・`useSecureCookies`・`defaultCookieAttributes`・`cookiePrefix`・`database.generateId`、`onAPIError.errorURL`、`rateLimit`、`telemetry`、`logger` の形。フックで `false` を返したときに `errorCallbackURL` へ移るか（`error` の値）、フックの引数の形。`getSession` で延長の `Set-Cookie` を受け取る書き方。`getSession` が D1 のエラーのときに例外を外に投げるか（中で受け止めて「セッションなし」を返す版では UT-AU-059 が 401 になる。そのときは PM に報告し、500 になる書き方を決め直す）。ログインの成功のときに `verification` の行を消すか。必須の列（`account`・`verification`）。API-001 の応答の形。Google の ID トークンの署名を確かめるか（テストの作り方） | §2.2〜2.4・§3.3・§6 に想定を書いた。違えば同じ結果になる書き方に替える。UT の期待値は変えない |
 | C-06（同） | Worker の大きさの上限（圧縮後 3MB）に `better-auth` を入れて収まるか | PR-3 のビルドで確かめる |
 | C-11 | Cron Trigger の無料プランでの上限（数）と、`triggers` が `env.staging`・`env.production` に引き継がれるか | §2.5。引き継がれないなら各環境に書く |
 | C-12 | `@cloudflare/vitest-plugin` で `scheduled` を UT から呼ぶ書き方 | §7 に代わりの方法を書いた |
@@ -683,3 +690,8 @@ sequenceDiagram
 | 26 | UT-AU-106・123: `startGoogleSignIn`・`signOut` が 2xx 以外を受けたときの UT がない | Minor | 4 本とも共通の関数 `request` を通し、2xx 以外は `ApiError` を投げると #22 に明記した。そのうえで UT-AU-106 に 400・500、UT-AU-123 に 401・500 の場合を足した（§7 にも記載） | reviewer（2026-12-27、3 回目） |
 | 27 | §4.6・UT-AU-111: `AuthProvider` が表示時に `/api/me` を読むと、SCR-02 の「API を呼ばない」と食い違う | Minor | `AuthProvider` は自分からは読まず（初めの状態は「未確認」）、`RequireAuth`・SCR-01 が表示のときに `refresh()` を呼ぶと決めた（#23・§4.6）。UT-AU-107・110・111 を合わせて直し、`AuthProvider` の UT-AU-125 を追加した（PR-5。§9・§9.1） | reviewer（2026-12-27、3 回目） |
 | 28 | §6.3: U-05 の確認項目に「ログイン後 `/api/health/db` が 200」がない | Minor | §6.3 の注の 2 として足した（基本設計 §1.4 #2） | reviewer（2026-12-27、3 回目） |
+| 29 | §2.1 #34・#38、§9 PR-4: CI の E2E のジョブは `.dev.vars` を作らずに開発サーバーを起動する。PR-4 から `/api/health` が `getSession` を通り、秘密の値が未設定だと 500 になり、E2E-AU-02 と PR-5 の E2E-AU-01 が失敗する | Major | §2.1 に #39 `ci.yml` を足し、PR-4 で E2E の前に `.dev.vars.example` を `.dev.vars` に写す手順を入れると #38・#39・§9 PR-4 に書いた。#34 の見本は、コメントにせず、明らかにダミーで gitleaks に引っかからない値（同じ文字の繰り返し）にし、本物の秘密情報を入れないと決めた。`.dev.vars` はコミットしないと明記。あわせて `playwright.config.ts` の起動を待つ URL も `/` に替える（#38） | reviewer（2026-12-27、4 回目） |
+| 30 | §3.3・§5: `getSession` が D1 のエラーで例外を投げたときの応答が決まっていない | Minor | PM の決定のとおり、`errors.ts` の `handleUnexpectedError` を `app.onError` に登録し、500 で `internal` を返す。ログは決まった文 `"unexpected error"` だけ（#15・#16・§3.3 の 8・§5）。`failingDb` で `session` の SQL を失敗させる UT-AU-059 を PR-4 に足した（§7・§9・§9.1）。`getSession` が例外を投げない版の扱いを C-02 に足した | reviewer（2026-12-27、4 回目） |
+| 31 | UT-AU-124・§4.7: 知らないパスの「404 の文言」に置き場所と文言のキーがない | Minor | §4.7 に `notFound` を足し、部品は #30 `App.tsx` の中に置くと書いた。§4.6 のルートの表に `*`（`RequireAuth` だけ）を足し、UT-AU-124・§9 PR-5 を合わせた | reviewer（2026-12-27、4 回目） |
+| 32 | UT-AU-118: `replace` での移動は今の `/` を置き換えるので、`/` だけの履歴では「戻って `/`」にならない | Minor | `initialEntries: ["/", "/"]`・`initialIndex: 1` で戻り先を先に積み、`navigate(-1)` で戻ると書いた | reviewer（2026-12-27、4 回目） |
+| 33 | §2.1 #35: `wrangler.jsonc` のローカル用の `BETTER_AUTH_URL` は `http:` なので、UT-AU-014（https が前提）が失敗する | Minor | #35 に、UT では `BETTER_AUTH_URL` を https のダミー（`https://app.example.test` など）で上書きすると書いた。`http:` の場合は UT-AU-051 が別の `env` で確かめる | reviewer（2026-12-27、4 回目） |
