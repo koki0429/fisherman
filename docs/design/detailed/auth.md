@@ -1,0 +1,596 @@
+# 詳細設計書: ログイン・許可アドレス・初回の同意・ログアウト
+
+| 版 | 日付 | 作成 | 承認 | 変更内容 |
+|---|---|---|---|---|
+| 0.1 | 2026-12-26 | Claude（設計担当） | 未承認 | 初版 |
+
+- 対応要件: FR-001（Google ログイン）、FR-002（許可アドレスの制限）、FR-003（許可アドレスの管理。毎回のリクエストでの判定だけ）、FR-004（初回の同意と表示名）、FR-005（ログアウト）、NFR-002（認証の順番・Cookie・入力の検証）、NFR-005（保存しない個人情報）、HNS-043 (5)(6)
+- 対応基本設計: `docs/design/basic-design.md` 版 1.0（承認済み）の §1.3・§1.4・§3.1〜3.2・§4.1〜4.3・§5・§6・§7.2・§8・§11（U-01 = A、U-06、U-10、C-02）、`docs/decisions/ADR-0003-authentication.md`
+  - 画面: SCR-01（ログイン）、SCR-02（招待されていません）、SCR-03（はじめての設定）、SCR-15（共通のヘッダーのうちログアウト）
+  - API: API-001〜003（Better Auth）、API-010・011（自分の情報・同意）、全 API に共通のミドルウェア（§4.2 の順番）、API-090・091 をログイン必須にする変更（§1.4 #1）
+- 本書の作成時、設計担当はネットワークに接続していない。Better Auth などの書き方で公式文書と照合が要るものは「要確認」と書き、§10 にまとめた。**要確認の点は、実装の PR で、入れた版の公式文書と UT で確かめる。** UT の期待値（何が保存されないか、どこに移るか）は本書で決めた値を変えない。書き方が本書の想定と違ったときは、同じ結果になる別の書き方に替え、本書を改訂する。
+
+## 1. 処理概要
+
+1. メンバーは SCR-01 の「Google でログイン」を押す。画面は API-001 を呼び、Google のログイン画面に移る。Google に求める範囲は `openid` と `email` だけ（基本設計 §5.3）。
+2. Google から API-002 に戻ると、Better Auth が認可コードを交換し、メールアドレスと「確認済みか」を受け取る。
+3. **利用者を作る直前** と **セッションを作る直前** に、Better Auth のデータベースのフック（`databaseHooks`）で、メールが確認済みで、いまの許可アドレス（Cloudflare のシークレット `ALLOWED_EMAILS`。U-01 = A）にあるかを確かめる。なければ作らず、SCR-02 に移す。
+4. 利用者・紐付け（account）・セッションを **作るときと更新するとき** に、保存の直前に本名・画像・OAuth のトークン・IP アドレス・ブラウザの情報を空にする（NFR-005）。2 回目以降のログインで紐付けを更新する機能も止める。
+5. `/api/auth/*` 以外の API は、毎回のリクエストで ① セッション → ② 許可アドレス → ③ 書き込みの元（`Origin`・`Content-Type`）→ ④ 同意済みか、の順に確かめる（基本設計 §4.2）。
+6. 同意前のメンバーは SCR-03 で、利用規約・プライバシーポリシーへの同意と表示名（1〜20 文字）を登録する（API-011）。済むまで、`/api/me` と `/api/me/onboarding` 以外の API は 403。
+7. ログアウトは API-003。セッションの行と Cookie を消し、画面は持っているデータを消してから SCR-01 に移る。
+8. ログインの途中の一時的な値（`verification`）の期限切れの行は、1 日 1 回の定時の処理（Cron Trigger）で消す（C-02 の「消し方は詳細設計で決める」への回答。§2.5）。
+
+範囲外（別の詳細設計・手順書）: SCR-12・13 の文面（FR-042）、運営者の API の判定 ⑤ と本人の判定 ⑥（各機能の PR で入れる。§2.3 の注）、許可アドレスの追加・削除の手順と退会の手順（`operations` スキル。FR-003・FR-006）、ログインした状態での E2E（`phase-integration-test`。U-05）。
+
+## 2. モジュール構成（ファイル・関数）
+
+### 2.1 作る・変えるファイル
+
+「新」は新しく作るファイル、「変」は既存のファイルの変更。パスは `apps/web/` からの相対パス。
+
+| # | ファイル | 新/変 | 役割 | 主な関数・値 | 対応要件 |
+|---|---|---|---|---|---|
+| 1 | `worker/db/schema.ts` | 変 | `user`・`session`・`account`・`verification` の Drizzle のスキーマを足す（§2.4）。`app_meta` は残す | `user`、`session`、`account`、`verification`、`appMeta` | FR-001, FR-004, NFR-005 |
+| 2 | `migrations/0001_auth.sql` ほか `meta/` | 新 | `pnpm db:generate` で生成する（手で書かない） | ― | FR-001 |
+| 3 | `worker/env.d.ts` | 変 | バインディングの型に `BETTER_AUTH_SECRET`・`BETTER_AUTH_URL`・`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`ALLOWED_EMAILS`・`ADMIN_EMAILS` を足す | ― | NFR-F05 |
+| 4 | `worker/auth/allowlist.ts` | 新 | 許可アドレス・運営者のアドレスの読み取りと判定（純粋な関数） | `normalizeEmail(email)`、`parseEmailList(raw)`、`isAllowedEmail(env, email)`、`isAdminEmail(env, email)` | FR-002, FR-003, HNS-043 (5) |
+| 5 | `worker/auth/hooks.ts` | 新 | Better Auth のデータベースのフックの中身（保存しない項目を空にする、許可アドレスで止める） | `stripUserProfile(data)`、`stripAccountTokens(data)`、`stripSessionClient(data)`、`createDatabaseHooks(env, db)` | NFR-005, FR-002 |
+| 6 | `worker/auth/log.ts` | 新 | Better Auth のログをメールアドレスなしで出す | `sanitizeLogMessage(message)`、`authLogger` | HNS-043 (6) |
+| 7 | `worker/auth/config.ts` | 新 | Better Auth の設定を作る（§2.2）。同じ `env` には同じものを返す（作り直しの CPU 時間を減らす） | `createAuth(env)`、`getAuth(env)`（`WeakMap<Env, Auth>` で 1 つにする） | FR-001, FR-005, NFR-005 |
+| 8 | `worker/auth/routes.ts` | 新 | `/api/auth/*` の受け口。3 本だけを Better Auth に渡し、ほかは 404。書き込みの元の確認。API-001 の本文を決まった値に置き換える | `authRoutes`（Hono） | FR-001, FR-002, FR-005, NFR-002, NFR-005 |
+| 9 | `worker/middleware/no-store.ts` | 新 | すべての API の応答に `Cache-Control: no-store` を付ける | `noStore` | FR-005 |
+| 10 | `worker/middleware/write-origin.ts` | 新 | GET・HEAD 以外の要求の `Origin` と `Content-Type` の確認（§4.2）。`/api/auth/*` とそれ以外の両方で使う | `isJsonContentType(value)`、`checkWriteOrigin`（ミドルウェア） | NFR-002 |
+| 11 | `worker/middleware/session.ts` | 新 | ① セッション（401）→ ② 許可アドレス（401）。セッションの利用者を `c.var.member` に入れる | `requireMember` | FR-002, FR-003, NFR-002 |
+| 12 | `worker/middleware/onboarding.ts` | 新 | ④ 同意前なら、`GET /api/me` と `POST /api/me/onboarding` 以外は 403 | `requireOnboarded` | FR-004 |
+| 13 | `worker/routes/me.ts` | 新 | API-010・API-011 | `meRoutes`（Hono） | FR-004, FR-032（運営者か） |
+| 14 | `worker/scheduled.ts` | 新 | `verification` の期限切れの行を消す定時の処理 | `deleteExpiredVerifications(db, now)`、`scheduled` | C-02, NFR-004 |
+| 15 | `worker/errors.ts` | 新 | エラーの応答を 1 か所で作る | `errorResponse(c, status, code)` | §4.2（エラーの形） |
+| 16 | `worker/app.ts` | 変 | ミドルウェアの順番（§3.3）とルートの登録。404 の形を `{ status: "error", code: "not_found" }` にする | `app` | FR-002, NFR-002 |
+| 17 | `worker/index.ts` | 変 | `scheduled` を足す | `default { fetch, scheduled }` | C-02 |
+| 18 | `shared/api.ts` | 変 | `ErrorCode`、`ErrorResponse`、`MeResponse`、`OnboardingRequest`、`OnboardingResponse` の型 | ― | FR-004, §4.2 |
+| 19 | `shared/text.ts` | 新 | 見た目の文字数と UTF-8 のバイト数（§4.3 の共通の数え方。ほかの入力の規則でも使う） | `countGraphemes(text)`、`utf8ByteLength(text)` | NFR-002 |
+| 20 | `shared/validation/display-name.ts` | 新 | 表示名の規則（画面とサーバーで同じものを使う） | `DISPLAY_NAME_MAX = 20`、`validateDisplayName(input)` | FR-004 |
+| 21 | `shared/auth.ts` | 新 | ログインの戻り先の決まった値 | `AUTH_CALLBACK_PATH = "/"`、`AUTH_ERROR_PATH = "/not-invited"`、`GOOGLE_AUTH_ORIGIN = "https://accounts.google.com"` | FR-001, FR-002 |
+| 22 | `src/api.ts` | 変 | API の呼び出し。`ApiError`（`status` と `code`）を投げる | `fetchMe`、`submitOnboarding`、`startGoogleSignIn`、`signOut`、`fetchHealth`（既存） | FR-001, FR-004, FR-005 |
+| 23 | `src/auth/AuthProvider.tsx` | 新 | ログインの状態（読み込み中／ログインなし／同意前／メンバー）を持つ。`refresh()`、`clear()` | `AuthProvider`、`useAuth` | FR-002, FR-005 |
+| 24 | `src/auth/RequireAuth.tsx` | 新 | 画面の門番。ログインなし → SCR-01、同意前 → SCR-03 | `RequireAuth`、`RequireOnboarding` | FR-002, FR-004 |
+| 25 | `src/pages/LoginPage.tsx` | 新 | SCR-01 | ― | FR-001, FR-042（リンクだけ） |
+| 26 | `src/pages/NotInvitedPage.tsx` | 新 | SCR-02 | ― | FR-002 |
+| 27 | `src/pages/WelcomePage.tsx` | 新 | SCR-03 | ― | FR-004 |
+| 28 | `src/pages/HomePage.tsx` | 新 | SCR-04 の仮の画面（FR-013 の PR で置き換える）。いまの `App.tsx` の「API の状態」の表示を移す | ― | ― |
+| 29 | `src/components/Header.tsx` | 新 | SCR-15。この範囲ではアプリ名とログアウトのボタンだけ（ほかのメニューは各機能の PR で足す） | ― | FR-005 |
+| 30 | `src/App.tsx` | 変 | ルーティング（§4.6）。`AuthProvider` で全体を包む | `App` | FR-001〜005 |
+| 31 | `src/main.tsx` | 変 | `BrowserRouter` で `App` を包む | ― | ― |
+| 32 | `src/i18n/messages.ts` | 変 | 画面の文言とエラーの `code` の文言を足す（§4.7） | ― | FR-043 |
+| 33 | `wrangler.jsonc` | 変 | 環境ごとの `vars`（`GOOGLE_CLIENT_ID`・`BETTER_AUTH_URL`）と、`triggers.crons`（§2.5）。シークレットは書かない | ― | §6.5, C-02 |
+| 34 | `.dev.vars.example` | 変 | ローカル用の見本（値はダミー、アドレスは `@example.com`） | ― | NFR-F05, HNS-043 (5) |
+| 35 | `vitest.worker.config.ts` | 変 | テスト用のバインディング（ダミーの秘密の値と `@example.com` の許可アドレス）を miniflare に渡す | ― | ― |
+| 36 | `vitest.client.config.ts` | 変 | テストの対象に `shared/**/*.test.ts` を足す（いまは `src/` のテストしか動かず、`shared/` を 100% にできないため）。カバレッジの `exclude` に `shared/**/*.test.ts` を足す（CX-1） | ― | NFR-006 |
+| 37 | `test/auth-helpers.ts` | 新 | Worker の UT 用: Google の偽物（トークンの交換の応答）、ログインの一連の操作、行数の数え上げ（CX-1） | `mockGoogle(options)`、`signIn(env, email, options)`、`countRows(table)` | ― |
+| 38 | `e2e/smoke.spec.ts`、`docker-compose.yml` の healthcheck | 変 | 基本設計 §1.4 #2 のとおり、`/api/health` ではなく `/` の 200 で確かめる。E2E は「ログインしていないと SCR-01 に移る」「`/api/health` が 401」を確かめる | ― | FR-002 |
+
+- テストのファイル（`*.test.ts`・`*.test.tsx`）は、上の各ファイルの隣に置く（既存のやり方と同じ）。
+- 運営者の判定のミドルウェア（基本設計 §4.2 の ⑤）は、運営者の API（FR-030〜032）の PR で `worker/middleware/admin.ts` として作る。判定に使う `isAdminEmail` は本書の範囲で作る（API-010 の「運営者か」に使うため）。
+
+### 2.2 Better Auth の設定（`worker/auth/config.ts`）
+
+設定の項目名は Better Auth の版で変わることがある（要確認 C-02。§10）。下の表の「決めること」が満たせれば、項目名は入れた版のものに合わせてよい。
+
+| # | 決めること | 設定（想定の項目名） | 理由・対応 |
+|---|---|---|---|
+| B-01 | アプリの URL と秘密の鍵 | `baseURL: env.BETTER_AUTH_URL`、`secret: env.BETTER_AUTH_SECRET`、`basePath: "/api/auth"` | §6.5 |
+| B-02 | 信用する送り元 | `trustedOrigins: [new URL(env.BETTER_AUTH_URL).origin]` | 戻り先の URL を自分のサイトに限る。Better Auth 自身の送り元の確認も残す（二重の守り） |
+| B-03 | DB | `database: drizzleAdapter(drizzle(env.DB), { provider: "sqlite", schema })` | ADR-0002 |
+| B-04 | ログインの方法は Google だけ | `socialProviders: { google: { ... } }` だけを書く。`emailAndPassword: { enabled: false }` を明示する | FR-001, Q-006 |
+| B-05 | Google に求める範囲は `openid`・`email` だけ | `google.disableDefaultScope: true`、`google.scope: ["openid", "email"]` | Better Auth の Google の既定の範囲には `profile`（本名・画像）が入っている認識（要確認 C-02）なので、既定を外して 2 つだけにする。基本設計 §5.3・ADR-0003 |
+| B-06 | 毎回アカウントを選ばせる | `google.prompt: "select_account"` | 家族で 1 台の端末を使う人などが、違う Google アカウントでログインしないように |
+| B-07 | Google のプロフィールから本名・画像を受け取っても使わない | `google.mapProfileToUser: () => ({ name: "", image: null })`、`google.overrideUserInfoOnSignIn: false` | NFR-005。範囲を絞っても、念のため。ログインのたびに利用者の情報を Google の値で上書きする機能も止める |
+| B-08 | 2 回目以降のログインで紐付け（account）のトークンを書き換えない | `account.updateAccountOnSignIn: false` | 基本設計 §5.3「ログインのたびに紐付けの行を更新する設定があれば止める」。フック（B-12）でも空にする（二重の守り） |
+| B-09 | 別のログイン方法との自動の紐付けをしない | `account.accountLinking: { enabled: false }` | ログインの方法は Google だけなので不要。紐付けの道を減らす |
+| B-10 | 名前と同意日を Better Auth の利用者に持たせる | `user.additionalFields: { displayName: { type: "string", required: false, input: false }, termsAcceptedAt: { type: "date", required: false, input: false } }` | `getSession` の結果に入り、④ の同意の確認で D1 をもう一度読まずに済む。`input: false` で、Better Auth の API からは書けないようにする（書くのは API-011 だけ） |
+| B-11 | セッション | `session: { expiresIn: 60 * 60 * 24 * 7, updateAge: 60 * 60 * 24, cookieCache: { enabled: false } }` | 有効期限 7 日、1 日ごとに延長。Cookie に情報を入れて読み込みを減らす機能は使わない（毎回 D1 を読み、削除がすぐ効く）。§6.3 |
+| B-12 | 保存の直前に空にする・許可アドレスで止める | `databaseHooks: createDatabaseHooks(env, db)`（§2.3） | NFR-005, FR-002 |
+| B-13 | IP アドレスを取らない | `advanced.ipAddress: { disableIpTracking: true }` | NFR-005。フック（B-12）でも空にする |
+| B-14 | Cookie | `advanced.useSecureCookies`: `BETTER_AUTH_URL` が `https:` のとき true（`__Secure-` が付く）。`advanced.defaultCookieAttributes: { httpOnly: true, sameSite: "lax" }`、`advanced.cookiePrefix: "fisherman"` | §6.3。ローカル（`http://localhost:5173`）では Secure を付けられないため、URL で切り替える |
+| B-15 | ID は UUID | `advanced.database.generateId`: `crypto.randomUUID()`（書き方は要確認 C-02） | 基本設計 §5.1 |
+| B-16 | エラーのときの戻り先 | `onAPIError: { errorURL: AUTH_ERROR_PATH }`（`/not-invited`） | 戻り先の指定のない呼び出しでも、Better Auth の既定のエラーの画面（`/api/auth/error`。§2.6 で 404 にしている）に移らないように |
+| B-17 | Better Auth の回数の制限 | `rateLimit: { enabled: false }` | 標準はメモリに数えるので、Worker では効きが不確か。D1 に数える設定は、ログインしていない書き込みが増えるので使わない。API-001 の bot 対策は U-10 = 受け入れ |
+| B-18 | 利用状況の送信 | `telemetry: { enabled: false }` | 外部への送信をしない |
+| B-19 | ログ | `logger: authLogger`（`level: "error"`、出す前に `sanitizeLogMessage` でメールアドレスの形の文字を `<email>` に置き換え、200 文字で切る） | HNS-043 (6)。基本設計 §7.4 |
+| B-20 | 使わない機能 | 利用者の削除・メールの変更・パスワードの機能は既定のまま無効。プラグインは 1 つも入れない | `/api/auth/*` の外からの道は §2.6 で 3 本に限る |
+
+- `getAuth(env)` は、同じ `env` のオブジェクトには同じ設定を返す（`WeakMap`）。テストでは `{ ...env, ALLOWED_EMAILS: "..." }` のように別のオブジェクトを渡すと、別の設定になる。
+- `ALLOWED_EMAILS`・`ADMIN_EMAILS` は、設定を作るときではなく、**判定のたびに** `env` から読む（シークレットを変えたら新しい版として反映される。FR-003）。
+
+### 2.3 データベースのフック（`worker/auth/hooks.ts`）
+
+| フック | 処理 | 止めたとき |
+|---|---|---|
+| `user.create.before` | ① `data.emailVerified !== true` なら止める。② `isAllowedEmail(env, data.email)` でなければ止める。③ `stripUserProfile`: `name = ""`、`image = null` にして返す | `false` を返す（利用者を作らない。`account`・`session` も作られない） |
+| `user.update.before` | `stripUserProfile`（`data` に `name`・`image` があれば `""`・`null` にする。ほかの項目はそのまま） | 止めない |
+| `account.create.before` | `stripAccountTokens`: `accessToken`・`refreshToken`・`idToken`・`accessTokenExpiresAt`・`refreshTokenExpiresAt`・`scope`・`password` を `null` にする。`accountId`・`providerId`・`userId` はそのまま | 止めない（利用者を作る前に許可アドレスで止めているため） |
+| `account.update.before` | `stripAccountTokens`（`data` に入っている項目だけを `null` にする） | 止めない |
+| `session.create.before` | ① `stripSessionClient`: `ipAddress = null`、`userAgent = null`。② `data.userId` の利用者を D1 から読み（`email`・`email_verified` の 2 列、1 回）、確認済みで、`isAllowedEmail` に当たるときだけ返す | `false` を返す（セッションを作らない。許可から外した人の 2 回目のログイン） |
+| `session.update.before` | `stripSessionClient`（期限の延長のときも空のまま） | 止めない |
+
+- 止めたとき Better Auth は、ログインの戻り先（`errorCallbackURL` = `/not-invited`）に `?error=<理由>` を付けて移す想定（要確認 C-02）。画面は `error` の値を表示に使わない（§4.6 SCR-02）。UT で「`Location` の行き先が `/not-invited`」と「行が増えないこと」を確かめる。Better Auth の版で、`false` を返すと 500 になるなど、移らないと分かったときは、フックで Better Auth のエラー（`APIError`）を投げる方式に替える（結果は同じにする）。
+- メールアドレスの比べ方は、`normalizeEmail`（前後の空白を取り、小文字にする）をかけた値どうしの **完全な一致**（§6.1）。
+- `account.update.before` と `user.update.before` は止めない。止めると、許可されたメンバーの通常の更新（セッションの延長など）まで失敗するおそれがあるため。許可から外した人のログインは `session.create.before` で止まり、更新されても中身は空になる。
+
+### 2.4 D1 のテーブルとマイグレーション
+
+列名は D1 では `snake_case`、Drizzle のスキーマのプロパティ名は Better Auth が読む `camelCase`（例: `emailVerified: integer("email_verified", { mode: "boolean" })`）。日時は `integer(..., { mode: "timestamp_ms" })`（UNIX 時刻のミリ秒。基本設計 §5.1）。
+
+基本設計 §5.1 の ER 図は主な列を示したもの。Better Auth が `account`・`verification` に必須とする列（トークンの有効期限・`scope`・`password`・`created_at` など）も足す（要確認 C-02。Better Auth の版の文書のスキーマと 1 列ずつ照合する）。足した列のうち値を持ちうるものは、すべて「常に空」にする。
+
+**`user`**
+
+| 列 | 型 | NULL | 既定 | 中身 |
+|---|---|---|---|---|
+| `id` | text | 不可 | ― | 主キー。UUID |
+| `name` | text | 不可 | `''` | Better Auth の必須の列。**常に空文字** |
+| `email` | text | 不可 | ― | 一意。ログインの判定に使う |
+| `email_verified` | integer（真偽） | 不可 | `false` | Google が確認済みとしたか |
+| `image` | text | 可 | ― | **常に空** |
+| `display_name` | text | 可 | ― | 表示名。同意前は空 |
+| `terms_accepted_at` | integer（ms） | 可 | ― | 同意した日時。同意前は空 |
+| `created_at`・`updated_at` | integer（ms） | 不可 | ― | |
+
+索引: `email` の一意の索引。
+
+**`session`**
+
+| 列 | 型 | NULL | 中身 |
+|---|---|---|---|
+| `id` | text | 不可 | 主キー |
+| `token` | text | 不可 | 一意。Cookie のセッション ID |
+| `user_id` | text | 不可 | `user.id` への外部キー（`ON DELETE CASCADE`） |
+| `expires_at` | integer（ms） | 不可 | 有効期限 |
+| `ip_address`・`user_agent` | text | 可 | **常に空** |
+| `created_at`・`updated_at` | integer（ms） | 不可 | |
+
+索引: `token` の一意の索引、`user_id` の索引。
+
+**`account`**
+
+| 列 | 型 | NULL | 中身 |
+|---|---|---|---|
+| `id` | text | 不可 | 主キー |
+| `account_id` | text | 不可 | Google のアカウント ID |
+| `provider_id` | text | 不可 | `google` |
+| `user_id` | text | 不可 | `user.id` への外部キー（`ON DELETE CASCADE`） |
+| `access_token`・`refresh_token`・`id_token` | text | 可 | **常に空** |
+| `access_token_expires_at`・`refresh_token_expires_at` | integer（ms） | 可 | **常に空** |
+| `scope`・`password` | text | 可 | **常に空** |
+| `created_at`・`updated_at` | integer（ms） | 不可 | |
+
+索引: `provider_id` + `account_id` の一意の索引、`user_id` の索引。
+
+**`verification`**
+
+| 列 | 型 | NULL | 中身 |
+|---|---|---|---|
+| `id` | text | 不可 | 主キー |
+| `identifier` | text | 不可 | ログインの途中の一時的な値（state） |
+| `value` | text | 不可 | 同上（PKCE の値と戻り先） |
+| `expires_at` | integer（ms） | 不可 | 有効期限 |
+| `created_at`・`updated_at` | integer（ms） | 可 | |
+
+索引: `identifier` の索引。`expires_at` には索引を付けない（API-001 のたびに索引の書き込みが 1 行増えるため。表は小さく、1 日 1 回の削除で表全体を読んでも少ない）。
+
+- マイグレーション: スキーマを変えたあと `pnpm db:generate` で `migrations/0001_auth.sql` を生成する。生成した SQL に、上の列・NULL・一意・外部キー・索引がすべてあることを、PR のレビューで確かめる。UT の前に `test/apply-migrations.ts` で毎回当たる（CX-5）。
+- 保存する個人情報は、メールアドレス・Google のアカウント ID・表示名・セッション ID と有効期限だけ（NFR-005）。上の「常に空」の列以外に、個人情報の列はない。
+
+### 2.5 期限切れの `verification` の削除（`worker/scheduled.ts`。C-02）
+
+- Better Auth は、ログインが成功したときに使い終わった行を消す想定（要確認 C-02）。ログインを途中でやめたときと、bot が API-001 だけを呼んだときの行は残りうるため、**Better Auth の動きによらず、自分の定時の処理で消す**。
+- `wrangler.jsonc` の `triggers.crons` に `"0 19 * * *"`（UTC 19:00 = マニラ 3:00。1 日 1 回）を足す。環境ごとに引き継がれるか、各環境に書く必要があるかは要確認 C-11。
+- 処理: `DELETE FROM verification WHERE expires_at < :now`（Drizzle の `lt`）。`expires_at` がちょうど今の行は消さない（境界）。消した行数だけをログに出さず、エラーのときだけ「`verification cleanup failed`」と出す（行の中身は出さない）。
+- 無料枠への影響: 消した行の分だけ書き込みに数える。1 日に作られる行の数を超えないので、§7.5 の見積りの内側。Cron Trigger の無料プランの上限（アカウントあたりの数）は要確認 C-11。
+
+### 2.6 `/api/auth/*` の受け口（`worker/auth/routes.ts`）
+
+外から Better Auth に届くのは、次の 3 本だけ（基本設計 §6.1）。メソッドとパスの組が完全に一致しないものは、ログインしているかによらず 404（`code: "not_found"`）。
+
+| API ID | メソッドとパス | 処理 |
+|---|---|---|
+| API-001 | `POST /api/auth/sign-in/social` | 書き込みの元の確認（§4.1）→ 本文を JSON として読み、オブジェクトで `provider === "google"` のときだけ通す（ほかは 400 `invalid_input`）→ **本文を決まった値に置き換えて** Better Auth に渡す: `{ "provider": "google", "callbackURL": "/", "errorCallbackURL": "/not-invited" }`。送られてきた `scopes`・`idToken`・`loginHint`・`requestSignUp`・`callbackURL` などは渡さない |
+| API-002 | `GET /api/auth/callback/google` | そのまま Better Auth に渡す |
+| API-003 | `POST /api/auth/sign-out` | 書き込みの元の確認（§4.1）→ そのまま Better Auth に渡す |
+
+- API-001 の本文を置き換える理由: 送り手が `scopes` に `profile` を足すと本名を求められる、`idToken` を送ると Google の画面を通らない別のログインの道になる、などを、Better Auth の設定によらず塞ぐため（NFR-005・FR-002）。
+- 404 にする例（UT で確かめる）: `GET /api/auth/get-session`、`POST /api/auth/update-user`、`POST /api/auth/sign-up/email`、`POST /api/auth/sign-in/email`、`POST /api/auth/delete-user`、`GET /api/auth/list-sessions`、`GET /api/auth/error`、`GET /api/auth/ok`、`GET /api/auth/sign-in/social`、`POST /api/auth/callback/google`、`GET /api/auth/callback/github`。
+- `/api/auth/*` の 404 は、`/api/auth` の下の最後に「ほかのすべて」を受ける処理を置いて返す（Hono の親の 404 まで落ちると、§3.3 の ① で 401 になってしまうため）。
+
+## 3. 処理フロー
+
+### 3.1 ログイン（1 回目・2 回目・許可していない・許可から外した）
+
+```mermaid
+sequenceDiagram
+  actor U as メンバー
+  participant P as 画面（SCR-01）
+  participant R as authRoutes
+  participant BA as Better Auth
+  participant H as databaseHooks
+  participant G as Google
+  participant D as D1
+  U->>P: 「Google でログイン」
+  P->>R: POST /api/auth/sign-in/social {provider:"google"}
+  R->>R: Origin・Content-Type の確認（403・415）
+  R->>BA: 決まった本文に置き換えて渡す
+  BA->>D: verification に 1 行
+  BA-->>P: { url: Google の URL }
+  P->>P: url の送り先が https://accounts.google.com か確かめる
+  P->>G: 移る（範囲 openid email、select_account）
+  G-->>R: GET /api/auth/callback/google?code&state
+  R->>BA: そのまま渡す
+  BA->>D: state を確かめ、verification の行を消す
+  BA->>G: 認可コードの交換（メール・確認済みかを受け取る）
+  alt 利用者がまだない（1 回目）
+    BA->>H: user.create.before
+    alt 確認済み・許可アドレスにある
+      H-->>BA: name="" image=null にした値
+      BA->>D: user を作る
+      BA->>H: account.create.before（トークンを空に）
+      BA->>D: account を作る
+    else それ以外
+      H-->>BA: false
+      BA-->>U: /not-invited へ（行は増えない）
+    end
+  else 利用者がある（2 回目以降）
+    Note over BA: updateAccountOnSignIn=false で account を書き換えない（書き換えても H で空）
+  end
+  BA->>H: session.create.before（IP・UA を空に、user を読んで許可アドレスを確認）
+  alt 許可アドレスにある
+    BA->>D: session を作る
+    BA-->>U: Cookie を付けて / へ
+  else 許可から外した
+    H-->>BA: false
+    BA-->>U: /not-invited へ（session は増えない）
+  end
+  U->>P: / を開く → GET /api/me → 同意前なら /welcome、済みなら SCR-04
+```
+
+### 3.2 `/api/auth/*` 以外の API の確認の順番（基本設計 §4.2）
+
+```mermaid
+flowchart TD
+  A[要求] --> NS[no-store を付ける]
+  NS --> IS{/api/auth/* か}
+  IS -->|はい| AR[§2.6 authRoutes]
+  IS -->|いいえ| S1{① セッションがある<br>（getSession）}
+  S1 -->|ない・期限切れ・偽物| E401[401 unauthorized]
+  S1 -->|ある| S2{② メールが確認済みで<br>いまの許可アドレスにある}
+  S2 -->|ない| E401
+  S2 -->|ある| S3{③ GET・HEAD 以外か}
+  S3 -->|はい| O1{Origin が BETTER_AUTH_URL の origin と完全に一致}
+  O1 -->|いいえ・なし| E403[403 forbidden]
+  O1 -->|はい| O2{Content-Type が application/json}
+  O2 -->|いいえ| E415[415 invalid_input]
+  O2 -->|はい| S4
+  S3 -->|いいえ| S4{④ 同意済みか}
+  S4 -->|まだ、かつ GET /api/me・POST /api/me/onboarding 以外| E403B[403 onboarding_required]
+  S4 -->|済み、またはその 2 本| RT[各 API の処理。⑤ 運営者・⑥ 本人の確認は各機能の PR]
+  RT --> NF[ルートがなければ 404 not_found]
+```
+
+### 3.3 Hono での登録の順番（`worker/app.ts`）
+
+1. `app.use("*", noStore)`
+2. `app.route("/auth", authRoutes)`（§2.6。最後に 404 を返すので、下の 3〜5 に落ちない）
+3. `app.use("*", requireMember)`（① ②）
+4. `app.use("*", checkWriteOrigin)`（③）
+5. `app.use("*", requireOnboarded)`（④）
+6. `app.route("/me", meRoutes)`、既存の `/health`・`/health/db`、以降の機能の API
+7. `app.notFound(...)` → 404 `not_found`
+
+- ① の `getSession` は、期限の延長が起きると新しい `Set-Cookie` を返す。それを応答に引き継ぐ（Better Auth の `getSession` の、応答のヘッダーを返す書き方。要確認 C-02）。
+- 「ログインしていない要求は、ルートがなくても 401」になる（例: `GET /api/does-not-exist` は、ログインなしで 401、ログインして同意済みで 404）。既存の UT「unknown API routes returns a JSON 404」は、ログインした状態の UT に改める。
+- 許可から外した人の残っているセッションの行は、① ② で 401 にするだけで消さない（書き込みを増やさない。FR-006 の手順書で消す）。
+
+### 3.4 初回の同意（SCR-03 → API-011）
+
+```mermaid
+sequenceDiagram
+  actor U as メンバー
+  participant P as 画面（SCR-03）
+  participant A as API-011
+  participant D as D1
+  U->>P: 同意にチェック、表示名を入力
+  P->>P: validateDisplayName（shared）。だめなら理由を表示して送らない
+  P->>A: POST /api/me/onboarding {acceptTerms:true, displayName}
+  A->>A: ①〜③（§3.2）、本文の検証（shared の同じ規則）
+  alt 既に同意済み
+    A-->>P: 409 conflict
+  else 正しい
+    A->>D: UPDATE user SET display_name, terms_accepted_at（WHERE id = 本人 AND terms_accepted_at IS NULL）
+    A-->>P: 200 { status:"ok" }
+    P->>P: refresh() で /api/me を読み直し、/ へ
+  end
+```
+
+### 3.5 ログアウト（SCR-15 → API-003）
+
+1. ヘッダーの「ログアウト」を押す → `signOut()`（`POST /api/auth/sign-out`、本文 `{}`、`Content-Type: application/json`）。
+2. 成功したら `AuthProvider.clear()` で画面の中のログインの状態と、持っているデータを消し、`navigate("/login", { replace: true })`。
+3. 失敗したら（通信の失敗・5xx）、画面に「ログアウトできませんでした。もう一度お試しください」と出し、画面を移らない（セッションが残っているのに、ログアウトしたと思わせないため）。
+4. 戻るボタンで `/` に戻ると、`RequireAuth` が `/api/me` を読み直し、401 なので SCR-01 に移る。データは表示しない（FR-005）。
+
+## 4. 入出力仕様・バリデーション
+
+### 4.1 書き込みの元の確認（`checkWriteOrigin`。§4.2 の行のとおり）
+
+| 確認 | 規則 | だめなとき |
+|---|---|---|
+| 対象 | GET・HEAD 以外のすべての要求（`/api/auth/*` を含む）。本文のない DELETE も対象 | ― |
+| `Origin` | `Origin` ヘッダーの値が、`new URL(env.BETTER_AUTH_URL).origin` と **文字列として完全に一致** | ない、`null`、違う（`https://app.example.evil.test`、末尾の `/` つき、ポートつき、`http:` など）→ 403 `forbidden` |
+| `Content-Type` | `;` より前を取り出し、前後の空白を取って小文字にした値が `application/json` と完全に一致 | ない、`text/plain`、`application/x-www-form-urlencoded`、`multipart/form-data`、`application/jsonp`、`application/json-patch+json` → 415 `invalid_input` |
+
+`/api/auth/*` 以外では、§3.2 のとおり ① ② のあとに行う。`/api/auth/*` では最初に行う（3 本のうち書き込みの 2 本だけ）。
+
+### 4.2 API-010 `GET /api/me`
+
+応答 200（`MeResponse`）:
+
+```json
+{ "status": "ok", "displayName": "太郎", "onboarded": true, "isAdmin": false }
+```
+
+- `displayName`: 同意前は `null`。
+- `onboarded`: `display_name` と `terms_accepted_at` の両方があるとき `true`。
+- `isAdmin`: `isAdminEmail(env, email)`。運営者は `ADMIN_EMAILS` **と** `ALLOWED_EMAILS` の両方にあるとき（許可アドレスから外せば運営者でもなくなる）。
+- メールアドレス・Google のアカウント ID・利用者の ID は応答に入れない（画面で使わないため）。
+
+### 4.3 API-011 `POST /api/me/onboarding`
+
+要求（`OnboardingRequest`）:
+
+```json
+{ "acceptTerms": true, "displayName": "太郎" }
+```
+
+| 項目 | 規則 | だめなとき |
+|---|---|---|
+| 本文 | JSON のオブジェクト。読めない JSON・配列・`null` は不可。知らない項目は無視する | 400 `invalid_input` |
+| `acceptTerms` | 真偽値の `true` だけ（`"true"`・`1` は不可） | 400 `invalid_input` |
+| `displayName` | `validateDisplayName`: 文字列であること → `trim()`（全角の空白も取れる）→ 見た目の文字数（`Intl.Segmenter` の書記素）が 1〜20 → UTF-8 で 60 バイト以下（文字数の上限の 3 倍。§4.3） | 400 `invalid_input` |
+| 状態 | まだ同意していないこと | 409 `conflict` |
+
+- 応答 200: `{ "status": "ok" }`。保存するのは `trim()` 後の表示名と、今の日時（ms）。
+- 保存は `WHERE id = :本人 AND terms_accepted_at IS NULL` で 1 行だけ。0 行なら 409（同時に 2 回送られたとき）。
+- `validateDisplayName` の戻り値: `{ ok: true, value: string } | { ok: false, reason: "required" | "too_long" | "too_many_bytes" }`。画面は `reason` で文言を出し分ける。サーバーは `reason` を応答に入れず `invalid_input` だけを返す（§4.2 のエラーの形）。
+
+### 4.4 API-001〜003 の応答（Better Auth）
+
+| API | 正常 | 異常 |
+|---|---|---|
+| API-001 | 200 `{ "url": "https://accounts.google.com/...", "redirect": true }`（Better Auth の形。要確認 C-02）。`verification` に 1 行 | 403・415（§4.1）、400（本文が JSON でない、`provider` が `google` でない） |
+| API-002 | 302。成功は `Location: /`（`Set-Cookie` にセッション）。失敗（許可していない、確認済みでない、state の誤り、Google の失敗）は `Location: /not-invited?error=...` | ― |
+| API-003 | 200。`session` の行を消し、Cookie を消す `Set-Cookie` | 403・415（§4.1） |
+
+### 4.5 エラーの `code`（`shared/api.ts` の `ErrorCode`）
+
+本書の範囲で使うもの: `unauthorized`（401）、`forbidden`（403）、`onboarding_required`（403）、`not_found`（404）、`conflict`（409）、`invalid_input`（400・415）。応答の形は `{ "status": "error", "code": "<code>" }`（基本設計 §4.2）。`onboarding_required` は §4.2 の例にない記号で、画面が SCR-03 に移すために足す。
+
+### 4.6 画面
+
+ルーティング（`react-router`。§8）:
+
+| パス | 画面 | 門番 |
+|---|---|---|
+| `/login` | SCR-01 | なし（公開）。ログイン済み（`/api/me` が 200）なら `/` に移る |
+| `/not-invited` | SCR-02 | なし（公開）。API を呼ばない |
+| `/welcome` | SCR-03 | `RequireAuth`（ログインなし → `/login`）。同意済みなら `/` に移る |
+| `/` | SCR-04（仮） | `RequireAuth` + `RequireOnboarding`（同意前 → `/welcome`） |
+| そのほか | 各機能の PR で足す。どれも `RequireAuth` + `RequireOnboarding` の下に置く | |
+
+`RequireAuth` の動き: `/api/me` を読み終えるまでは「読み込み中」だけを出す（データも画面の部品も出さない）。401 → `/login`（`replace`）。通信の失敗・5xx → 「接続できません。もう一度お試しください」と再読み込みのボタン。ほかの API が後から 401 を返したときも、`AuthProvider.clear()` → `/login`、`onboarding_required` なら `/welcome` に移る（`handleApiError`）。
+
+| 画面 | 表示 | 操作 |
+|---|---|---|
+| SCR-01 ログイン | アプリ名、「Google でログイン」のボタン、利用規約（`/terms`）とプライバシーポリシー（`/privacy`）へのリンク。データは 1 件も出さない | ボタン → `startGoogleSignIn()`。押したあとは、終わるまでボタンを押せなくする。応答の `url` の送り先（`origin`）が `https://accounts.google.com` でなければ移らず、エラーを出す（よそのサイトに移されないように）。失敗したら「ログインを始められませんでした」 |
+| SCR-02 招待されていません | 「招待されていません」と「招待されたメールアドレスの Google アカウントでログインしてください。うまくいかないときは、時間をおいてもう一度お試しください。」。ログイン画面へのリンク | URL の `error` の値は表示しない（Better Auth の内部の理由を見せない。許可していない理由も区別しない） |
+| SCR-03 はじめての設定 | 説明、利用規約・プライバシーポリシーへのリンク（新しいタブ、`rel="noopener noreferrer"`。入力中の表示名を失わないように）、「利用規約とプライバシーポリシーに同意します」のチェック、表示名の入力（「1〜20 文字。投稿に表示されます。Google の名前は使いません」）、「はじめる」のボタン | チェックが入るまでボタンを押せない。押したら `validateDisplayName` で確かめ、だめなら理由（必須・20 文字まで・長すぎる文字）を入力欄の下に出す。成功したら `refresh()` → `/`。400 → 理由の文言、409 → `refresh()` → `/` |
+| SCR-15 ヘッダー（この範囲） | アプリ名、「ログアウト」のボタン | §3.5 |
+
+- 入力欄の `maxLength` は使わない（ブラウザは見た目の文字ではなく UTF-16 の単位で数えるため、規則と食い違う）。
+- 画面の文言はすべて `src/i18n/messages.ts`（§4.7）。表示名は React の文字の表示だけで出す。
+
+### 4.7 足す文言（`src/i18n/messages.ts`。日本語だけ。§1.4 #3 の変更のあと）
+
+`loginTitle`、`loginWithGoogle`、`loginStartFailed`、`termsLink`、`privacyLink`、`notInvitedTitle`、`notInvitedBody`、`backToLogin`、`welcomeTitle`、`welcomeLead`、`agreeTerms`、`displayNameLabel`、`displayNameHelp`、`displayNameRequired`、`displayNameTooLong`、`displayNameTooManyBytes`、`welcomeSubmit`、`logout`、`logoutFailed`、`loading`、`connectionError`、`retry`、`errorInvalidInput`、`errorUnknown`。
+
+## 5. エラー処理
+
+| 場面 | 応答・画面 | 保存 | ログ |
+|---|---|---|---|
+| ログインなし・偽物の Cookie・期限切れ | 401 `unauthorized` → SCR-01 | しない | 出さない（正常の範囲） |
+| 許可から外した人のセッション | 401 `unauthorized` → SCR-01 | しない（行も消さない） | 出さない |
+| 書き込みの元が違う | 403 `forbidden`／415 `invalid_input` | しない | 出さない |
+| 同意前 | 403 `onboarding_required` → SCR-03 | しない | 出さない |
+| `/api/auth/*` の 3 本以外 | 404 `not_found` | しない | 出さない |
+| 許可していない・確認済みでないアドレスでのログイン | `/not-invited` へ移る（SCR-02） | `user`・`account`・`session` を作らない | Better Auth のログはメールを `<email>` に置き換える（B-19） |
+| state の誤り・Google のエラー・Google との通信の失敗 | `/not-invited` へ移る | 作らない | 同上 |
+| API-011 の入力の誤り | 400 `invalid_input` | しない | 出さない |
+| API-011 の二重送信 | 409 `conflict` | 1 回目だけ | 出さない |
+| D1 のエラー（me・onboarding） | 500。応答は `{ status: "error", code: "internal" }`（中身を出さない） | しない | `"me route failed"` などの決まった文と、エラーの種類だけ。メール・表示名は出さない |
+| 定時の削除の失敗 | ― | ― | `"verification cleanup failed"` |
+| 画面: 通信の失敗 | 「接続できません」と再読み込み | ― | ― |
+
+- `internal` も §4.5 の `ErrorCode` に入れる。
+- 秘密の値（`BETTER_AUTH_SECRET` など）が未設定のとき: `ALLOWED_EMAILS` が空か未設定なら **だれも許可しない**（閉じた側に倒す）。`BETTER_AUTH_SECRET`・`GOOGLE_CLIENT_SECRET` が未設定なら、Better Auth がエラーにする（ログインできないだけで、データは出ない）。
+
+## 6. テスト観点（UT で確認する正常系・異常系・境界値）
+
+- Worker の UT は `@cloudflare/vitest-plugin` の workerd の中で、本物のローカルの D1（マイグレーション済み）に対して行う。Google への通信（トークンの交換。ID トークンの署名の確認で公開鍵を取りに行く版なら、それも）は `vi.spyOn(globalThis, "fetch")` で偽物に置き換え、想定外の宛先への通信はテストを失敗させる（`test/auth-helpers.ts` の `mockGoogle`）。ID トークンの作り方（署名の要否）は要確認 C-02。
+- ログインの UT は、`POST /api/auth/sign-in/social` → 応答の Google の URL から `state` を取る → `GET /api/auth/callback/google?code=...&state=...`（Cookie を引き継ぐ）の順で、本物と同じ道を通す（`signIn` ヘルパー）。
+- テスト用の許可アドレスは `member@example.com`・`admin@example.com`（運営者）など `@example.com` だけ（HNS-043 (5)）。
+- 「空」の確認は、D1 の行を直接 `SELECT` して確かめる（応答だけで判定しない）。
+- 期待値を検証しない UT は作らない（phase-implement スキル）。
+
+### 6.1 Worker の UT
+
+| ID | 対象 | 種別 | 内容 | 期待する結果 | 要件 ID |
+|---|---|---|---|---|---|
+| UT-AU-001 | allowlist | 正常 | `parseEmailList(" A@Example.com , b@example.com ,,")` | `["a@example.com", "b@example.com"]` | FR-002, FR-003 |
+| UT-AU-002 | allowlist | 境界 | `ALLOWED_EMAILS` が未設定・空文字・`" , "` | だれも許可しない（`isAllowedEmail` が常に false） | FR-002 |
+| UT-AU-003 | allowlist | 異常 | `xa@example.com`、`a@example.com.evil.test`、`a@example.co` を `a@example.com` だけの一覧で判定 | すべて false（完全な一致だけ） | FR-002 |
+| UT-AU-004 | allowlist | 境界 | `" A@EXAMPLE.COM "` を `a@example.com` の一覧で判定 | true（小文字・空白の除去） | FR-002 |
+| UT-AU-005 | allowlist | 正常・異常 | `isAdminEmail`: ADMIN と ALLOWED の両方にある／ADMIN だけにある／ALLOWED だけにある | true／false／false | FR-002, FR-032 |
+| UT-AU-006 | hooks | 正常 | `user.create.before`: 確認済み・許可アドレス・`name` と `image` に値あり | `name: ""`、`image: null` にした値を返す。`email` はそのまま | NFR-005 |
+| UT-AU-007 | hooks | 異常 | `user.create.before`: 許可していないアドレス／`emailVerified: false`／`emailVerified` がない | `false` | FR-002, NFR-005 |
+| UT-AU-008 | hooks | 正常 | `user.update.before`: `name`・`image` を含む更新／含まない更新 | 含むときは空にする。含まないときは項目を足さずそのまま返す | NFR-005 |
+| UT-AU-009 | hooks | 正常 | `account.create.before`・`update.before`: トークン 3 種・有効期限 2 種・`scope`・`password` に値あり | すべて `null`。`accountId`・`providerId`・`userId` はそのまま | NFR-005 |
+| UT-AU-010 | hooks | 正常・異常・境界 | `session.create.before`: 許可された利用者／許可から外した利用者／確認済みでない利用者／存在しない `userId` | 1 つめだけ `ipAddress`・`userAgent` を `null` にした値、ほかは `false` | FR-002, FR-003, NFR-005 |
+| UT-AU-011 | hooks | 正常 | `session.update.before`: `ipAddress`・`userAgent` に値あり | `null` にする | NFR-005 |
+| UT-AU-012 | ログイン | 正常 | API-001 の応答の Google の URL | 送り先が `https://accounts.google.com`、`scope` が `openid email` だけ（`profile` がない）、`prompt=select_account`。`verification` が 1 行増える | FR-001, NFR-005 |
+| UT-AU-013 | ログイン | 正常 | 許可アドレスでの 1 回目のログイン（要求に `CF-Connecting-IP`・`X-Forwarded-For`・`User-Agent` を付け、Google の偽物は名前・画像・トークン 3 種を返す） | 302 で `Location: /`。`user`・`account`・`session` が 1 行ずつ。`user.name = ''`、`user.image` は空、`account` のトークン・有効期限・`scope` は空、`session.ip_address`・`user_agent` は空。ID は UUID の形。`session.expires_at` は今から 7 日後（±1 分） | FR-001, NFR-005（基本設計 §5.3 受入基準 1） |
+| UT-AU-014 | ログイン | 正常 | UT-AU-013 の `Set-Cookie` | `HttpOnly`・`Secure`・`SameSite=Lax`、名前が `__Secure-` で始まる（テストの `BETTER_AUTH_URL` は `https:`） | NFR-002 |
+| UT-AU-015 | ログイン | 正常 | **2 回目のログイン**（同じ Google アカウント。偽物は 1 回目と違う新しいトークンを返す） | `user`・`account` は 1 行のまま、`session` は 2 行。UT-AU-013 と同じ列がすべて空のまま。新しい `session` の行も空 | FR-001, NFR-005（受入基準 2） |
+| UT-AU-016 | セッション | 正常 | 期限の延長: `session` の行の `expires_at` を「今 + 6 日 − 1 分」に書き換えてから、IP・UA を付けて `GET /api/me` | 200。`expires_at` が今から 7 日後に延びる。`ip_address`・`user_agent` は空のまま。応答に新しい `Set-Cookie` がある | FR-001, NFR-005（受入基準 3） |
+| UT-AU-017 | ログイン | 異常 | 許可していないアドレスでの 1 回目のログイン | 302 で `Location` のパスが `/not-invited`。`user`・`account`・`session` の行数が変わらない | FR-002, NFR-005（受入基準 4） |
+| UT-AU-018 | ログイン | 異常 | 許可アドレスだが、Google が `email_verified: false` を返す | UT-AU-017 と同じ | FR-002 |
+| UT-AU-019 | ログイン | 異常 | **許可から外した人の 2 回目のログイン**: 許可した状態で 1 回目 → `ALLOWED_EMAILS` から外した `env` で 2 回目（偽物は新しいトークンを返す） | 302 で `/not-invited`。`session` の行数が 1 回目のあとと同じ。`account` のトークンは空のまま | FR-002, FR-003, NFR-005（受入基準 5） |
+| UT-AU-020 | ログイン | 境界 | Google が `A@Example.COM` を返し、許可アドレスは `a@example.com` | ログインできる | FR-002 |
+| UT-AU-021 | ログイン | 異常 | 戻りの `state` が違う／ない、Google のトークンの交換が 500 を返す、Google が `error=access_denied` で戻す | どれも `/not-invited` へ。`user`・`account`・`session` は増えない | FR-001, FR-002 |
+| UT-AU-022 | ログイン | 正常 | ログインが成功したあとの `verification` | 使い終わった行が残っていない（Better Auth の動き。残る版なら UT-AU-047 の削除で消えることを確かめ、本書を直す） | C-02 |
+| UT-AU-023 | authRoutes | 異常 | §2.6 の 404 の例のすべてを、ログインなしとログインした状態の両方で送る | すべて 404 `not_found`。`POST /api/auth/update-user`（`{"name":"本名","image":"https://..."}`）のあと `user.name`・`image` は空のまま | FR-002, NFR-005 |
+| UT-AU-024 | authRoutes | 異常 | API-001 に、`Origin` なし／違う `Origin`／`text/plain` | 403／403／415。`verification` の行数が変わらない | NFR-002 |
+| UT-AU-025 | authRoutes | 異常 | API-001 の本文が JSON でない／`provider: "github"`／配列 | 400 `invalid_input`。`verification` が増えない | FR-001 |
+| UT-AU-026 | authRoutes | 正常 | API-001 に `scopes: ["profile"]`、`callbackURL: "https://evil.test/"`、`idToken: {...}` を付けて送る | Google の URL の `scope` は `openid email` だけ。ログインのあとの戻り先は `/`。ID トークンでのログインは起きない（`session` が増えない） | NFR-005, FR-002 |
+| UT-AU-027 | 共通 | 異常 | ログインなしで、登録されているすべての API（`app.routes` から `/api/auth/*` 以外を列挙。今は `GET /api/health`・`GET /api/health/db`・`GET /api/me`・`POST /api/me/onboarding`）と、ない API（`GET /api/does-not-exist`） | すべて 401 `unauthorized`。**以後の機能の PR で API を足すと、この UT が自動で対象に含める** | FR-002, NFR-002 (1) |
+| UT-AU-028 | 共通 | 異常 | ログインなしで、`POST /api/me/onboarding` を `Origin` なし／違う `Origin`／`text/plain` で送る | すべて 401（403・415 ではない）。保存されない | NFR-002 (1)（§4.2 の順番） |
+| UT-AU-029 | 共通 | 異常 | 偽物の Cookie／署名の違う Cookie／`expires_at` が過去のセッション | 401 | FR-002 |
+| UT-AU-030 | 共通 | 異常 | 許可から外した人の、残っているセッションでの `GET /api/me` | 401（次のリクエストから拒否） | FR-003 |
+| UT-AU-031 | 共通 | 異常 | ログインした状態で、`POST /api/me/onboarding` を `Origin` なし／違う `Origin`（`https://<自分>.evil.test`、末尾 `/` つき、`http:`、`null`） | 403 `forbidden`。保存されない | NFR-002 |
+| UT-AU-032 | 共通 | 異常・境界 | ログインした状態で、`Content-Type` が なし／`text/plain`／`application/x-www-form-urlencoded`／`multipart/form-data`／`application/jsonp`／`application/json-patch+json` | 415 `invalid_input`。保存されない | NFR-002 |
+| UT-AU-033 | 共通 | 正常・境界 | `Content-Type` が `application/json`／`application/json; charset=utf-8`／`Application/JSON`／` application/json ;charset=UTF-8` | 通る（同意が保存される） | NFR-002 |
+| UT-AU-034 | 共通 | 異常 | ログインして同意済みで、本文のない `DELETE /api/does-not-exist`（`Content-Type` なし）／JSON つき | 415／404 | NFR-002 |
+| UT-AU-035 | 共通 | 正常 | 200・401・403・404・415 の応答と、API-001〜003 の応答 | すべて `Cache-Control: no-store` | FR-005 |
+| UT-AU-036 | 同意 | 異常 | 同意前に `GET /api/health`・`GET /api/health/db` | 403 `onboarding_required` | FR-004 |
+| UT-AU-037 | 同意 | 正常 | 同意前に `GET /api/me` | 200 `{ displayName: null, onboarded: false, isAdmin: false }`。メール・ID・本名の項目がない | FR-004, NFR-005 |
+| UT-AU-038 | 同意 | 正常 | `POST /api/me/onboarding {acceptTerms:true, displayName:" 太郎 "}` | 200。`display_name = '太郎'`、`terms_accepted_at` は今（±1 分）。そのあと `GET /api/health` が 200、`GET /api/me` が `onboarded: true` | FR-004 |
+| UT-AU-039 | 同意 | 異常 | `acceptTerms` が `false`／ない／`"true"`／`1` | 400 `invalid_input`。行が変わらない | FR-004 |
+| UT-AU-040 | 同意 | 境界 | 表示名: `""`／`"　 "`（全角と半角の空白だけ）／1 文字／20 文字（半角）／21 文字／日本語 20 文字（60 バイト）／絵文字の家族（👨‍👩‍👧、1 文字 18 バイト）を 3 個／4 個／数字（`123`）／`null`／ない | 400／400／200／200／400／200／200（54 バイト）／400（72 バイト）／400／400／400 | FR-004, NFR-002 |
+| UT-AU-041 | 同意 | 異常 | 本文が JSON でない／配列／`null` | 400 `invalid_input` | NFR-002 |
+| UT-AU-042 | 同意 | 異常 | 同意済みでもう一度送る | 409 `conflict`。表示名と日時が変わらない | FR-004 |
+| UT-AU-043 | me | 正常 | `admin@example.com` の `GET /api/me`／`member@example.com` | `isAdmin: true`／`false` | FR-032 |
+| UT-AU-044 | me | 異常 | D1 のエラー（壊れた DB を渡す） | 500 `internal`。ログにメール・表示名がない | HNS-043 (6) |
+| UT-AU-045 | ログアウト | 正常 | ログインした状態で API-003 | 200。その `session` の行が消える。Cookie を消す `Set-Cookie`。同じ Cookie での `GET /api/me` が 401 | FR-005 |
+| UT-AU-046 | ログアウト | 異常・境界 | API-003 を `Origin` なし（403、`session` が残る）／ログインなしで呼ぶ（エラーにならず、行は変わらない。応答の番号は Better Auth の版で確かめて固定する） | 左のとおり | FR-005, NFR-002 |
+| UT-AU-047 | 定時の削除 | 正常・境界 | `verification` に、期限が 過去／ちょうど今／未来 の 3 行を入れて `deleteExpiredVerifications(db, now)` | 過去の 1 行だけ消える | C-02 |
+| UT-AU-048 | 定時の削除 | 正常・異常 | `worker/index.ts` の `scheduled` を呼ぶ／D1 のエラー | 期限切れが消える／例外を外に投げず `verification cleanup failed` だけをログに出す | C-02 |
+| UT-AU-049 | ログ | 正常 | `sanitizeLogMessage("user A.b+c@example.com not allowed")`、200 文字を超える文 | メールが `<email>` に置き換わる。200 文字で切れる | HNS-043 (6) |
+| UT-AU-050 | ログ | 異常 | UT-AU-017・019 の実行中の `console.log`・`info`・`warn`・`error` の呼び出しをすべて記録 | どの引数にもテストのメールアドレスが含まれない | HNS-043 (6) |
+| UT-AU-051 | 設定 | 正常 | `getAuth(env)` を同じ `env` で 2 回／別の `env` で呼ぶ | 同じもの／別のもの。`BETTER_AUTH_URL` が `http:` のとき Cookie に `Secure` と `__Secure-` が付かない | NFR-002 |
+| UT-AU-052 | 入口 | 正常 | `worker/index.ts` の `fetch` で、ログインなしの `/api/health` | 401（既存の「routes /api requests」の UT を改める） | FR-002 |
+
+### 6.2 画面・共通（`shared/`）の UT
+
+| ID | 対象 | 種別 | 内容 | 期待する結果 | 要件 ID |
+|---|---|---|---|---|---|
+| UT-AU-101 | `shared/text.ts` | 正常・境界 | `countGraphemes`: `""`、`"abc"`、`"釣り"`、`"👨‍👩‍👧"`、`"か"` + U+3099（濁点の結合文字）／`utf8ByteLength`: 同じ値 | 0・3・2・1・1／0・3・6・18・6 | NFR-002 |
+| UT-AU-102 | `display-name.ts` | 正常・異常・境界 | UT-AU-040 と同じ値の表 | 同じ結果。`reason` は `required`／`too_long`／`too_many_bytes` を出し分ける。`value` は `trim()` 後 | FR-004 |
+| UT-AU-103 | `src/api.ts` | 正常 | `fetchMe`: 200 | `MeResponse` を返す。`/api/me` を呼ぶ | FR-004 |
+| UT-AU-104 | `src/api.ts` | 異常 | `fetchMe`: 401 `{code:"unauthorized"}`／500 で本文が JSON でない／通信の失敗 | `ApiError(401,"unauthorized")`／`ApiError(500,"unknown")`／例外 | FR-002 |
+| UT-AU-105 | `src/api.ts` | 正常 | `submitOnboarding`・`signOut` | `POST`、`Content-Type: application/json`、本文（`signOut` は `{}`）、パス | FR-004, FR-005 |
+| UT-AU-106 | `src/api.ts` | 正常・異常 | `startGoogleSignIn`: 応答の `url` が `https://accounts.google.com/o/oauth2/...`／`https://evil.test/`／`javascript:...`／`url` がない | 1 つめだけ `window.location.assign` を呼ぶ。ほかは例外で、移らない。送る本文は `{provider:"google"}` | FR-001, NFR-002 |
+| UT-AU-107 | `RequireAuth` | 正常・異常 | `/api/me` が 読み込み中／401／同意前／同意済み／通信の失敗 | 読み込み中の表示だけ／`/login`／`/welcome`／中身を表示／「接続できません」と再読み込み | FR-002, FR-004 |
+| UT-AU-108 | `handleApiError` | 異常 | 画面の API が後から 401／`onboarding_required` を返す | ログインの状態を消して `/login`／`/welcome` | FR-002, FR-003, FR-004 |
+| UT-AU-109 | SCR-01 | 正常 | ボタン、規約・ポリシーへのリンクの `href`、押すと `startGoogleSignIn` が 1 回だけ呼ばれ、押せなくなる | 左のとおり。データの部品がない | FR-001 |
+| UT-AU-110 | SCR-01 | 異常・正常 | `startGoogleSignIn` の失敗／既にログイン済み（`/api/me` が 200） | 「ログインを始められませんでした」、ボタンが押せる状態に戻る／`/` に移る | FR-001 |
+| UT-AU-111 | SCR-02 | 正常 | `/not-invited?error=unable_to_create_session` を開く | 決まった文言とログイン画面へのリンク。`error` の値が画面にない。API を呼ばない | FR-002 |
+| UT-AU-112 | SCR-03 | 正常 | チェックなしではボタンを押せない → チェックして表示名を入れて送る | `submitOnboarding({acceptTerms:true, displayName})` → `refresh()` → `/` | FR-004 |
+| UT-AU-113 | SCR-03 | 異常・境界 | 空・21 文字・長すぎる文字で送る／サーバーが 400／409 | それぞれの文言を出し、送らない／`errorInvalidInput`／`/` に移る | FR-004 |
+| UT-AU-114 | SCR-03 | 正常 | 規約・ポリシーのリンク | `target="_blank"`、`rel="noopener noreferrer"` | FR-004 |
+| UT-AU-115 | SCR-03 | 正常 | 同意済みで `/welcome` を開く | `/` に移る | FR-004 |
+| UT-AU-116 | SCR-15 | 正常 | 「ログアウト」→ `signOut` 成功 | ログインの状態とデータが消え、`/login` に移る（`replace`） | FR-005 |
+| UT-AU-117 | SCR-15 | 異常 | `signOut` の失敗 | 「ログアウトできませんでした」。画面は移らない | FR-005 |
+| UT-AU-118 | 戻るボタン | 正常 | `MemoryRouter` で `/` → ログアウト → 履歴を戻って `/`（`/api/me` は 401） | `/login` に移り、前の画面のデータ（仮の画面の表示）が出ない | FR-005 |
+| UT-AU-119 | `App`・`main.tsx` | 正常 | ルートの表（§4.6）のすべてのパス／知らないパス | それぞれの画面・門番。知らないパスは `RequireAuth` の下で 404 の文言 | FR-001〜005 |
+| UT-AU-120 | `HomePage`（仮） | 正常・異常 | 既存の `App.test.tsx` の「API の状態」の UT を移す | 既存と同じ | ― |
+
+### 6.3 E2E（ログインなしで確かめられる範囲だけ。ログインした状態は U-05 で決める）
+
+| ID | 内容 | 期待する結果 | 要件 ID |
+|---|---|---|---|
+| E2E-AU-01 | `/` を開く | `/login` に移り、「Google でログイン」が見える。データの部品がない | FR-002 |
+| E2E-AU-02 | `GET /api/health`・`/api/health/db` | 401 | FR-002 |
+| E2E-AU-03 | `/not-invited` を開く | 決まった文言 | FR-002 |
+
+## 7. カバレッジを 100% にする方法
+
+- 対象: `worker/**/*.ts`（Worker の設定）と `src/**/*.{ts,tsx}`・`shared/**/*.ts`（画面の設定）。行・分岐・関数・文がすべて 100%。
+- 対象外にするのは、基本設計 §8 で承認された種類だけ:
+  - CX-1: `*.test.ts(x)`、`test/**`（`test/auth-helpers.ts` を含む）、`src/test-setup.ts`、`e2e/**`。画面の設定に `shared/**/*.test.ts` を足す（テストのファイルなので CX-1）
+  - CX-2: `worker/env.d.ts`、`test/env.d.ts`
+  - CX-3: `wrangler.jsonc`、`vitest.*.config.ts`、`drizzle.config.ts`、`playwright.config.ts`
+  - CX-4: `migrations/meta/*.json`
+  - CX-5: `migrations/0001_auth.sql`
+  - CX-6 は本書の範囲では使わない（地図がない）
+- **対象外にしない**: `worker/auth/*`（認証の設定。基本設計 §8 で明記）、`worker/db/schema.ts`、`worker/index.ts`、`worker/scheduled.ts`、`src/main.tsx`、`src/auth/*`、`src/pages/*`。`istanbul ignore` は使わない。
+- 書き方の工夫（100% にできない分岐を作らない）:
+  - 判定はすべて引数で受ける小さな関数に分ける（`isAllowedEmail(env, email)`、`isJsonContentType(value)`、`stripAccountTokens(data)` など）。フックの中身も `createDatabaseHooks(env, db)` が返す関数として、Better Auth を通さずに直接 UT できるようにする（UT-AU-006〜011）。Better Auth を通す UT（UT-AU-013〜022）は、つなぎ目が実際に効くことを確かめる。
+  - 「起きないはずの場合」のための分岐（たとえば型の上で `null` かもしれない値）は、書くなら関数の引数で作れるようにして UT で通す。作れないものは書かない。
+  - `getAuth` の「1 つにまとめる」の分岐は UT-AU-051 で、`BETTER_AUTH_URL` が `http:`／`https:` の分岐は UT-AU-014・051 で通す。
+  - `worker/index.ts` の `scheduled` は、`cloudflare:test` の `createScheduledController` などで呼ぶ（要確認 C-12）。呼べないときは `scheduled` の中身を `worker/scheduled.ts` の関数にし、`index.ts` は渡すだけにして、`index.ts` の UT で関数が呼ばれることを確かめる。
+  - 画面の `window.location.assign` は `vi.spyOn` で置き換える（jsdom は画面の移動をしない）。
+- それでも 100% にできない箇所が出たら、implementer が `docs/test/coverage-exceptions.md` に起票し、指示者の許可が出るまで除外の設定を入れない（phase-implement スキル）。
+
+## 8. 新しく必要なパッケージ（入れない。実装の PR で入れる）
+
+| パッケージ（npm の名前） | 入れる先 | 版 | 用途 | 費用・ライセンス |
+|---|---|---|---|---|
+| `better-auth` | `apps/web` の `dependencies` | 入れる時点の最新の安定版（**要確認 C-02**。版を `pnpm-lock.yaml` で固定し、その版の公式文書で §2.2・§2.3・§2.4 の書き方を照合する） | 認証。Drizzle のアダプター（`better-auth/adapters/drizzle`）も同じパッケージに入っている想定（要確認） | 0 円。OSS（MIT の認識。要確認） |
+| `react-router` | `apps/web` の `dependencies` | 入れる時点の最新の安定版（要確認。v7 以降の認識） | 画面の切り替えを URL と合わせる（基本設計 §3.2・ADR-0001）。地図の画面の遅延読み込み（§7.1）にも使う | 0 円。OSS（MIT の認識。要確認） |
+
+- 入れないもの: `@better-auth/cli`（スキーマは手で書き、§2.4 と UT で照合する）、Better Auth の画面用のクライアント（`better-auth/react` などは使わず、`src/api.ts` から 2 本の `fetch` で呼ぶ。部品を少なくし、UT しやすくする）、JWT のライブラリ（テストの ID トークンは、必要なら WebCrypto で作る）、Hono の CSRF のミドルウェア（基本設計 §4.2 のとおり使わない）。
+- どちらもサービスではなく、0 円のライブラリなので、`service-research` スキルの対象外。Worker の大きさ（圧縮後 3MB。要確認 C-06）に収まるかは、PR-A3 のビルドで確かめる。
+
+## 9. 実装を小さな PR に分ける順番（1 PR = 1 タスク）
+
+| 順 | PR（ブランチ名の案） | 対応する要件 ID | 作業範囲 | 完了条件 | 依存 |
+|---|---|---|---|---|---|
+| 0 | （前提。本書の範囲外）`chore/Q-019-ja-only` | FR-043, Q-019 | 基本設計 §1.4 #3: 言語を日本語だけにし、切り替えを外す | CI 成功、カバレッジ 100% | ― |
+| 1 | `feat/FR-001-auth-schema` | FR-001, FR-004, NFR-005, C-02 | §2.1 #1・2・14・17・33（`triggers` だけ）。テーブル 4 つとマイグレーション、期限切れの `verification` の定時の削除 | UT-AU-047・048。生成した SQL が §2.4 と一致（レビュー）。CI 成功、カバレッジ 100% | ― |
+| 2 | `feat/FR-002-allowlist-hooks` | FR-002, FR-003, NFR-005, HNS-043 (5)(6) | §2.1 #3〜6。許可アドレスの判定、フックの中身（純粋な関数）、ログの置き換え。`better-auth` をまだ入れない（型は自前で最小限に書く） | UT-AU-001〜011・049。CI 成功、カバレッジ 100% | 1 |
+| 3 | `feat/FR-001-better-auth` | FR-001, FR-002, FR-005, NFR-002, NFR-005 | `better-auth` を入れる。§2.1 #7・8・9・10・15・16（`/api/auth` の部分）・21・33（`vars`）・34・35・37。Google の偽物。**本書の要確認 C-02 をこの PR で照合し、結果を本書に反映する** | UT-AU-012〜026・035（auth の分）・045・046・050・051。CI 成功、カバレッジ 100% | 2 |
+| 4 | `feat/FR-002-auth-middleware` | FR-002, FR-003, FR-004, NFR-002 | §2.1 #11・12・16（全体の順番）・18・19・20・13（API-010・011）。`/api/health`・`/api/health/db` をログイン必須に。E2E と docker の healthcheck の変更（#38）。FND-008 の CPU 時間の実測（ログインの確認と D1 を含む API）をローカルで行い記録する | UT-AU-027〜044・052・101・102、E2E-AU-02。CI（E2E を含む）成功、カバレッジ 100% | 3 |
+| 5 | `feat/FR-001-login-screens` | FR-001, FR-002, FR-005 | `react-router` を入れる。§2.1 #22（me・sign-in・sign-out）・23〜26・28〜32。SCR-01・02・15（ログアウト）と門番 | UT-AU-103〜111・116〜120、E2E-AU-01・03。CI 成功、カバレッジ 100% | 4（0 が先にマージされていること） |
+| 6 | `feat/FR-004-welcome` | FR-004 | §2.1 #22（onboarding）・27・32。SCR-03。`docs/test/ut-report-auth.md`（テンプレートから。CI の URL・コミット・カバレッジの値） | UT-AU-112〜115。CI 成功、カバレッジ 100%。UT の報告書がある | 5 |
+
+- どの PR も、`docs/design/detailed/auth.md` と実装の差がないことをレビューで確かめる（phase-implement の出口条件）。PR-3 で要確認の結果に合わせて本書を直すときは、同じ PR に本書の改訂を入れる。
+- 本番・ステージングで実際にログインできるのは、指示者が Google の OAuth の戻り先（3 つ）とシークレット（`BETTER_AUTH_SECRET`・`GOOGLE_CLIENT_SECRET`・`ALLOWED_EMAILS`・`ADMIN_EMAILS`）を設定し、デプロイしたあと（§6.5・ADR-0007）。AI はシークレットを入れない。
+- `wrangler.jsonc` の `BETTER_AUTH_URL` に書くステージング・本番の URL は、指示者の workers.dev のサブドメインが入る。リポジトリは公開なので、URL が公開されることを PR-3 の説明に書く（URL を知っていても許可アドレス以外は何も見られない。要件定義書の前提）。
+
+## 10. 要確認・未解決の一覧
+
+### 10.1 要確認（PM・implementer が、入れた版の公式文書と UT で確かめる。指示者の判断は不要）
+
+| ID | 内容 | 本書の扱い |
+|---|---|---|
+| C-02（基本設計から引き継ぎ） | Better Auth の設定の項目名と動き: Google の既定の範囲に `profile` が入っているか、`disableDefaultScope`・`scope`・`prompt`・`mapProfileToUser`・`overrideUserInfoOnSignIn`、`account.updateAccountOnSignIn`、`accountLinking`、`user.additionalFields`、`advanced.ipAddress.disableIpTracking`・`useSecureCookies`・`defaultCookieAttributes`・`cookiePrefix`・`database.generateId`、`onAPIError.errorURL`、`rateLimit`、`telemetry`、`logger` の形。フックで `false` を返したときに `errorCallbackURL` へ移るか（`error` の値）、フックの引数の形。`getSession` で延長の `Set-Cookie` を受け取る書き方。ログインの成功のときに `verification` の行を消すか。必須の列（`account`・`verification`）。API-001 の応答の形。Google の ID トークンの署名を確かめるか（テストの作り方） | §2.2〜2.4・§3.3・§6 に想定を書いた。違えば同じ結果になる書き方に替える。UT の期待値は変えない |
+| C-06（同） | Worker の大きさの上限（圧縮後 3MB）に `better-auth` を入れて収まるか | PR-3 のビルドで確かめる |
+| C-11 | Cron Trigger の無料プランでの上限（数）と、`triggers` が `env.staging`・`env.production` に引き継がれるか | §2.5。引き継がれないなら各環境に書く |
+| C-12 | `@cloudflare/vitest-plugin` で `scheduled` を UT から呼ぶ書き方 | §7 に代わりの方法を書いた |
+| C-13 | `react-router` と `better-auth` の最新の版とライセンス | §8 |
+
+### 10.2 未解決の問題（PM の判断）
+
+| # | 内容 | 本書の案 |
+|---|---|---|
+| P-1 | 依頼文の「Google の既定のスコープだけ」と、基本設計 §5.3・ADR-0003 の「`openid` と `email` だけ」。Better Auth の既定には `profile` が入っている認識で、既定のままだと本名・画像を受け取る | 基本設計（承認済み）に合わせ、既定を外して `openid`・`email` だけにした（B-05）。「既定」を「追加の範囲を求めない」の意味と解釈した |
+| P-2 | `onboarding_required`・`conflict`・`internal` のエラーの記号は、基本設計 §4.2 の例にない | 例の追加で、形（`{status, code}`）は同じなので、基本設計の変更ではないと考えた。PM が違うと判断すれば `forbidden` などにまとめる |
+| P-3 | SCR-02 は、許可していない場合だけでなく、Google のエラー・state の誤りなどでも表示される | 理由を区別せず、「時間をおいてもう一度」を文言に足した（§4.6）。理由を区別すると、Better Auth の内部の記号に依存し、許可していないことの手がかりも増えるため |
+| P-4 | Better Auth の版によっては、ログインの途中の値を DB でなく Cookie に持つ設定がある可能性がある（あれば API-001 の未ログインの書き込みがなくなり、U-10 と C-02 の問題が消える） | 本書は基本設計どおり DB に持つ。PR-3 で設定の有無を確かめ、あれば PM が基本設計の変更（`change-request`）を検討する |
+| P-5 | 基本設計 §5.1 の ER 図にない列（`account` のトークンの有効期限・`scope`・`password`、`verification` の `created_at`・`updated_at`）を足す | Better Auth が必須とするためで、すべて「常に空」か個人情報でないので、NFR-005 と矛盾しない。ER 図は主な列を示したものと解釈した |
+
+### 10.3 指示者の判断が必要なこと
+
+なし（本書の内容は、承認済みの基本設計と U-01 = A の範囲に収まる）。指示者の作業として残るのは、§9 の注のシークレットと OAuth の戻り先の設定、デプロイ（既に依頼済みの作業）。
+
+## 11. レビュー記録
+| # | 指摘 | 重要度 | 対応 | 確認者 |
+|---|---|---|---|---|
