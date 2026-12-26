@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# 最小権限（ジョブごとに必要なものだけ追加する）
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+  WRANGLER_HIDE_BANNER: "true"
+
+jobs:
+  quality:
+    name: lint・型チェック・UT（カバレッジ 100%）・ビルド
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      # カバレッジが 100% 未満なら vitest の thresholds で失敗する
+      - run: pnpm test
+      - run: pnpm build
+      - name: カバレッジの結果を保存
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: coverage
+          path: apps/web/coverage/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  e2e:
+    name: E2E（Playwright / Chromium）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fisherman/web exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - name: E2E のレポートを保存
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  secret-scan:
+    name: シークレットスキャン（gitleaks）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # プルリクエストのコミット一覧を読むために必要
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"

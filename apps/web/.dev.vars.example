@@ -1,0 +1,8 @@
+# ローカル開発用の環境変数の見本。コピーして .dev.vars を作る（.dev.vars は Git 管理外）。
+#   cp apps/web/.dev.vars.example apps/web/.dev.vars
+# 本物の値はここに書かない。本番・ステージングは Cloudflare のシークレット（wrangler secret put）で管理する。
+#
+# 例（認証を実装するときに使う予定。値は空のまま）:
+# BETTER_AUTH_SECRET=
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=

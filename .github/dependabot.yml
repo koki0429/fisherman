@@ -1,0 +1,20 @@
+version: 2
+updates:
+  # npm パッケージ（pnpm の lockfile も更新される）
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # 細かい更新はまとめて 1 つのプルリクエストにする（CI の利用時間の節約）
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore

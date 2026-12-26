@@ -1,0 +1,10 @@
+pnpm-lock.yaml
+node_modules/
+dist/
+coverage/
+.wrangler/
+playwright-report/
+test-results/
+apps/web/migrations/meta/
+# 文書（Markdown）は Prettier の対象外（表の整形で差分が大きくなるため。文書の体裁はレビューで確認する）
+*.md

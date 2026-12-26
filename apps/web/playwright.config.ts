@@ -1,0 +1,24 @@
+import { defineConfig, devices } from "@playwright/test";
+
+const port = 5173;
+const baseURL = `http://localhost:${port}`;
+
+// E2E のスモークテスト。開発サーバー（ローカル D1）を起動してブラウザで確認する。
+export default defineConfig({
+  testDir: "./e2e",
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  use: {
+    baseURL,
+    trace: "retain-on-failure",
+  },
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  webServer: {
+    command: `pnpm run db:migrate:local && pnpm exec vite dev --port ${port} --strictPort`,
+    url: `${baseURL}/api/health`,
+    reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
+  },
+});

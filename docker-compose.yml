@@ -1,0 +1,28 @@
+# ローカル開発用（本番では使わない）。起動: docker compose up --build -V（-V で依存パッケージのボリュームを作り直す）
+services:
+  web:
+    build: .
+    image: fisherman-web:dev
+    ports:
+      - "5173:5173"
+    volumes:
+      # ソースをマウントして、編集をそのまま反映する（HMR）
+      - .:/app
+      # 依存パッケージはイメージ内のものを使う（ホストの node_modules で上書きしない）
+      - /app/node_modules
+      - /app/apps/web/node_modules
+      # ローカル D1 などの状態を名前付きボリュームに保存し、再起動後も残す
+      - wrangler-state:/app/apps/web/.wrangler/state
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:5173/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+volumes:
+  wrangler-state:

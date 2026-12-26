@@ -1,0 +1,32 @@
+{
+  "name": "fisherman",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.22.2"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @fisherman/web dev",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:e2e": "pnpm --filter @fisherman/web test:e2e",
+    "build": "pnpm -r build",
+    "db:generate": "pnpm --filter @fisherman/web db:generate",
+    "db:migrate:local": "pnpm --filter @fisherman/web db:migrate:local",
+    "deploy": "echo \"デプロイは未設定です。Cloudflare アカウントと API トークン（指示者が発行）が必要です（FND-011）。\" && exit 1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.77.0"
+  }
+}

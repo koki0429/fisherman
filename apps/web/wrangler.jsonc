@@ -1,0 +1,52 @@
+// Cloudflare Worker の設定（SPA の静的アセット + Hono の API を 1 つの Worker で配信する）
+// - account_id とトークンはここに書かない（デプロイ時に環境変数で渡す。FND-011）
+// - database_id は Cloudflare アカウント作成後、`wrangler d1 create` の結果で置き換える
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "fisherman",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+  },
+  "observability": { "enabled": true },
+  // Wrangler の利用状況の送信（テレメトリ）を止める
+  "send_metrics": false,
+  // ローカル開発・テスト用（`--local` では database_id は使われない）
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "fisherman-local",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "env": {
+    "staging": {
+      "name": "fisherman-staging",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "fisherman-staging",
+          // TODO(FND-011): Cloudflare アカウント作成後に実際の ID へ置き換える
+          "database_id": "REPLACE_WITH_STAGING_DATABASE_ID",
+          "migrations_dir": "migrations",
+        },
+      ],
+    },
+    "production": {
+      "name": "fisherman-production",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "fisherman-production",
+          // TODO(FND-011): Cloudflare アカウント作成後に実際の ID へ置き換える
+          "database_id": "REPLACE_WITH_PRODUCTION_DATABASE_ID",
+          "migrations_dir": "migrations",
+        },
+      ],
+    },
+  },
+}

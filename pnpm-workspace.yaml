@@ -1,0 +1,9 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# インストール時にビルドスクリプトの実行を許可するパッケージ（pnpm 10 は既定で禁止）
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
+  - sharp
