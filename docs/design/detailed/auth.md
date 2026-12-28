@@ -8,7 +8,8 @@
 | 0.4 | 2026-12-27 | Claude（設計担当） | 未承認 | レビュー（2026-12-27、3 回目）の指摘 7 件（Major 1・Minor 6）を反映（§11 の 22〜28）。`write-origin.ts` を直接呼ぶ UT-AU-058（PR-3）と、`AuthProvider` の UT-AU-125（PR-5）を追加。`AuthProvider` は自分からは `/api/me` を読まないと決めた。`src/api.ts` の共通の関数 `request` と `handleApiError` の置き場所を決めた。PR-5 で既存の `main.test.tsx` を改める |
 | 0.5 | 2026-12-27 | Claude（設計担当） | 未承認 | レビュー（2026-12-27、4 回目）の指摘 5 件（Major 1・Minor 4）を反映（§11 の 29〜33）。CI の E2E の前に `.dev.vars.example` を `.dev.vars` に写す手順（§2.1 #34・#38・#39）、予期しない例外を 500 `internal` にする `app.onError`（#15・§3.3・§5）と UT-AU-059（PR-4）、知らないパスの文言 `notFound`（§4.6・§4.7）を追加。UT-AU-118 の履歴の積み方と、UT の `BETTER_AUTH_URL` を https のダミーで上書きすること（#35）を決めた |
 | 0.6 | 2026-12-27 | Claude（PM） | 未承認 | レビュー（2026-12-27、5 回目・6 回目）の指摘 6 件（Major 1・Minor 5）を反映（§11 の 34〜39）。6 回目で通過基準（Critical・Major 0 件）を満たした。UT-AU-059 の期待値を B-19 に合わせ、dev の手順にも `.dev.vars` の写しを足し、秘密の値の長さを C-02 に足した |
-| 0.7 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-3 で、入れた better-auth 1.7.32 の型定義と中身で C-02 を照合した結果を §10.1.1 に足した（書き方の違い・書き足し 4 点と、PM の判断が要る 2 点） |
+| 0.7 | 2026-12-28 | Claude（PM） | 未承認 | PR-2 のレビューの指摘 4 件（Major 1・Minor 3）を反映 |
+| 0.8 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-3 で、入れた better-auth 1.7.32 の型定義と中身で C-02 を照合した結果を §10.1.1 に足した（書き方の違い・書き足し 4 点と、PM の判断が要る 2 点） |
 
 - 対応要件: FR-001（Google ログイン）、FR-002（許可アドレスの制限）、FR-003（許可アドレスの管理。毎回のリクエストでの判定だけ）、FR-004（初回の同意と表示名）、FR-005（ログアウト）、NFR-002（認証の順番・Cookie・入力の検証）、NFR-005（保存しない個人情報）、HNS-043 (5)(6)
 - 対応基本設計: `docs/design/basic-design.md` 版 1.0（承認済み）の §1.3・§1.4・§3.1〜3.2・§4.1〜4.3・§5・§6・§7.2・§8・§11（U-01 = A、U-06、U-10、C-02）、`docs/decisions/ADR-0003-authentication.md`
@@ -110,9 +111,10 @@
 | B-16 | エラーのときの戻り先 | `onAPIError: { errorURL: AUTH_ERROR_PATH }`（`/not-invited`） | 戻り先の指定のない呼び出しでも、Better Auth の既定のエラーの画面（`/api/auth/error`。§2.6 で 404 にしている）に移らないように |
 | B-17 | Better Auth の回数の制限 | `rateLimit: { enabled: false }` | 標準はメモリに数えるので、Worker では効きが不確か。D1 に数える設定は、ログインしていない書き込みが増えるので使わない。API-001 の bot 対策は U-10 = 受け入れ |
 | B-18 | 利用状況の送信 | `telemetry: { enabled: false }` | 外部への送信をしない |
-| B-19 | ログ | `logger: authLogger`（`level: "error"`、出す前に `sanitizeLogMessage` でメールアドレスの形の文字を `<email>` に置き換え、200 文字で切る） | HNS-043 (6)。基本設計 §7.4 |
+| B-19 | ログ | `logger: authLogger`（`level: "error"`、出す前に `sanitizeLogMessage` でメールアドレスの形の文字を `<email>` に置き換え、200 文字で切る。置き換えの決め方は表の下の注） | HNS-043 (6)。基本設計 §7.4 |
 | B-20 | 使わない機能 | 利用者の削除・メールの変更・パスワードの機能は既定のまま無効。プラグインは 1 つも入れない | `/api/auth/*` の外からの道は §2.6 で 3 本に限る |
 
+- **ログの置き換えの決め方（B-19・`sanitizeLogMessage`）**: 文を空白で区切り（区切りの空白はそのまま残す）、各区切りのうち `@` か、URL に符号化された `%40`（大文字・小文字を区別しない）を含むものを **丸ごと** `<email>` にする。アドレスの前後の記号（`(`・`,`・`?email=` など）も一緒に消えるが、消し残すより多めに消す側に倒す。正規表現での置き換え（`/\S*@\S*/gu`）は、空白も `@` もない長い文で処理時間が長さの 2 乗に増える（10 万文字で約 11 秒）ため使わず、区切って調べる線形の処理にする。置き換えてから 200 文字で切り、文字数は Unicode の **符号位置** で数える（サロゲートペアの途中で切らない）。
 - `getAuth(env)` は、同じ `env` のオブジェクトには同じ設定を返す（`WeakMap`）。テストでは `{ ...env, ALLOWED_EMAILS: "..." }` のように別のオブジェクトを渡すと、別の設定になる。
 - `ALLOWED_EMAILS`・`ADMIN_EMAILS` は、設定を作るときではなく、**判定のたびに** `env` から読む（シークレットを変えたら新しい版として反映される。FR-003）。
 
@@ -129,6 +131,7 @@
 
 - 止めたとき Better Auth は、ログインの戻り先（`errorCallbackURL` = `/not-invited`）に `?error=<理由>` を付けて移す想定（要確認 C-02）。画面は `error` の値を表示に使わない（§4.6 SCR-02）。UT で「`Location` の行き先が `/not-invited`」と「行が増えないこと」を確かめる。Better Auth の版で、`false` を返すと 500 になるなど、移らないと分かったときは、フックで Better Auth のエラー（`APIError`）を投げる方式に替える（結果は同じにする）。
 - メールアドレスの比べ方は、`normalizeEmail`（前後の空白を取り、小文字にする）をかけた値どうしの **完全な一致**（§6.1）。
+- 値を空にする関数（`stripUserProfile`・`stripAccountTokens`・`stripSessionClient`）は、作るときも更新のときも、**`data` に入っている項目だけ** を空にする（入っていない項目は足さない）。作るときに項目がなくても、DB の既定が空（`NULL`・`""`）なので、保存される結果は同じになる。
 - `account.update.before` と `user.update.before` は止めない。止めると、許可されたメンバーの通常の更新（セッションの延長など）まで失敗するおそれがあるため。許可から外した人のログインは `session.create.before` で止まり、更新されても中身は空になる。
 
 ### 2.4 D1 のテーブルとマイグレーション
@@ -512,7 +515,7 @@ sequenceDiagram
 | UT-AU-046 | ログアウト | 異常・境界 | API-003 を `Origin` なし（403、`session` が残る）／ログインなしで呼ぶ・期限切れのセッションで呼ぶ（500 にならず、行は変わらない。応答の番号は Better Auth の版で確かめて PR-3 で固定する） | 左のとおり。ログインなし・期限切れの応答は 2xx か 4xx（画面はどちらも成功として扱う。§3.5 の 3、UT-AU-117） | FR-005, NFR-002 |
 | UT-AU-047 | 定時の削除 | 正常・境界 | `verification` に、期限が 過去／ちょうど今／未来 の 3 行を入れて `deleteExpiredVerifications(db, now)` | 過去の 1 行だけ消える | C-02 |
 | UT-AU-048 | 定時の削除 | 正常・異常 | `worker/index.ts` の `scheduled` を呼ぶ／D1 のエラー | 期限切れが消える／例外を外に投げず `verification cleanup failed` だけをログに出す | C-02 |
-| UT-AU-049 | ログ | 正常 | `sanitizeLogMessage("user A.b+c@example.com not allowed")`、200 文字を超える文 | メールが `<email>` に置き換わる。200 文字で切れる | HNS-043 (6) |
+| UT-AU-049 | ログ | 正常・境界 | `sanitizeLogMessage("user A.b+c@example.com not allowed")`、200 文字を超える文、`%40`（大文字・小文字）を含む区切り、空白も `@` もない 10 万文字の文 | メールが `<email>` に置き換わる（`%40` を含む区切りも）。区切りの空白は残る。200 文字で切れる（符号位置で数える）。10 万文字でも 50ms 以内に終わる | HNS-043 (6) |
 | UT-AU-050 | ログ | 異常 | UT-AU-017・019 の実行中の `console.log`・`info`・`warn`・`error` の呼び出しをすべて記録 | どの引数にもテストのメールアドレスが含まれない | HNS-043 (6) |
 | UT-AU-051 | 設定 | 正常 | `getAuth(env)` を同じ `env` で 2 回／別の `env` で呼ぶ | 同じもの／別のもの。`BETTER_AUTH_URL` が `http:` のとき Cookie に `Secure` と `__Secure-` が付かない | NFR-002 |
 | UT-AU-052 | 入口 | 正常 | `worker/index.ts` の `fetch` で、ログインなしの `/api/health` | 401（既存の「routes /api requests」の UT を改める） | FR-002 |
@@ -582,7 +585,7 @@ sequenceDiagram
   - 判定はすべて引数で受ける小さな関数に分ける（`isAllowedEmail(env, email)`、`isJsonContentType(value)`、`stripAccountTokens(data)` など）。フックの中身も `createDatabaseHooks(env, db)` が返す関数として、Better Auth を通さずに直接 UT できるようにする（UT-AU-006〜011）。Better Auth を通す UT（UT-AU-013〜022）は、つなぎ目が実際に効くことを確かめる。
   - 「起きないはずの場合」のための分岐（たとえば型の上で `null` かもしれない値）は、書くなら関数の引数で作れるようにして UT で通す。作れないものは書かない。
   - **`worker/db/schema.ts` の遅れて呼ばれる関数**: 外部キーの `references(() => user.id)` と、索引・一意を書く `(t) => [...]` は、Drizzle の中でマイグレーションの生成やスキーマの読み取りのときに初めて呼ばれる。UT でテーブルを使うだけでは呼ばれず、関数のカバレッジが 100% にならない。そこで UT-AU-053 で、テーブルごとに `getTableConfig` を呼んで（外部キーは `reference()` も呼ぶ）これらの関数を通し、同時に §2.4 の外部キー・一意・索引と照合する。照合するので、期待値を検証しない UT にはならない（`getTableConfig` の戻り値の形は要確認 C-14）
-  - **`authLogger`**: Better Auth は `level: "error"` の設定のもとで、エラーのときにしかロガーを呼ばない。ログインの UT だけでは `level` の分岐の一部と、追加の引数を捨てる処理が通らないため、UT-AU-054 で `authLogger` を直接呼んで、`level` のすべての分岐を通す。`authLogger.log(level, message, ...args)` は、`level` が `error` のときだけ `console.error(sanitizeLogMessage(message))` を 1 回呼び、追加の引数は出さない（メールアドレスを含むオブジェクトが渡されうるため。HNS-043 (6)）。ほかの `level` では何もしない
+  - **`authLogger`**: Better Auth は `level: "error"` の設定のもとで、エラーのときにしかロガーを呼ばない。ログインの UT だけでは `level` の分岐の一部と、追加の引数を捨てる処理が通らないため、UT-AU-054 で `authLogger` を直接呼んで、`level` のすべての分岐を通す。`authLogger.log(level, message, ...args)` は、`level` が `error` のときだけ `console.error(sanitizeLogMessage(message))` を 1 回呼び、追加の引数は出さない（メールアドレスを含むオブジェクトが渡されうるため。HNS-043 (6)）。ほかの `level` では何もしない。`sanitizeLogMessage` の分岐（`@` を含む／`%40` を含む／どちらも含まない区切り）は UT-AU-049 で通す。200 文字は Unicode の符号位置で数える（`Array.from` で分けて切る。UT-AU-049 の絵文字の場合）
   - **`worker/middleware/write-origin.ts`**: PR-3 では `/api/auth/*` の書き込みの 2 本（POST）にしか付かないので、GET・HEAD を通す分岐と `Content-Type` なしの分岐が、全体に登録する PR-4 まで通らない。PR-3 で UT-AU-058 が `isJsonContentType`・`checkWriteOrigin` を直接呼んで通す（PR-4 の UT-AU-031〜034 は、全体の順番の中で効くことを確かめる）
   - **`worker/errors.ts` の `handleUnexpectedError`**: ルートが受け止めていない例外のときにしか呼ばれないので、UT-AU-059 で `failingDb` を使って ① の `getSession` を失敗させて通す（PR-4）
   - **`src/api.ts`**: 2xx 以外の扱いは共通の関数 `request` の 1 か所だけに書き（§2.1 #22）、UT-AU-104 で通す。加えて、`startGoogleSignIn`・`signOut` が 4xx・5xx を受けたときも UT-AU-106・123 で確かめる
@@ -723,3 +726,7 @@ sequenceDiagram
 | 37 | §6.1 UT-AU-059: `authLogger` の番号（#16 は誤り）と、置き換えの中身が違う | Minor | #6 に直し、「置き換える前の例外の文」と書いた | reviewer（2026-12-27、6 回目） |
 | 38 | §10.1 C-02: 乱雑さが低い値は、弱い値として拒否されるおそれがある | Minor | 「Better Auth の確認を通り、gitleaks の generic の規則に当たらない形」とした | reviewer（2026-12-27、6 回目） |
 | 39 | §9 PR-4・§5: `.dev.vars` を写す手順が E2E だけになっている | Minor | 両方に dev と E2E と書いた | reviewer（2026-12-27、6 回目） |
+| 40 | PR-2 `worker/auth/log.ts`: `/\S*@\S*/gu` は、空白も `@` もない長い文で処理時間が長さの 2 乗に増える（10 万文字で 11 秒） | Major | 正規表現での置き換えをやめ、空白で区切って `@` を含む区切りだけを `<email>` にする線形の処理にした（B-19 の注）。10 万文字が 50ms 以内に終わる UT を UT-AU-049 に足した | reviewer（2026-12-28、PR-2） |
+| 41 | §2.3: 値を空にする関数が、作るときに `data` にない項目をどう扱うかが書かれていない | Minor | 作るときも更新のときも `data` に入っている項目だけを空にし、作るときに項目がなくても DB の既定が空なので結果は同じ、と §2.3 に書いた | reviewer（2026-12-28、PR-2） |
+| 42 | PR-2 `worker/auth/log.ts`: URL に符号化された `%40` を含むアドレスが残る | Minor | `%40`（大文字・小文字を区別しない）を含む区切りも `<email>` にした（B-19 の注・§7）。UT-AU-049 に足した | reviewer（2026-12-28、PR-2） |
+| 43 | PR-2 `worker/env.d.ts`: `ALLOWED_EMAILS`・`ADMIN_EMAILS` は未設定のことがあるのに `string` の型 | Minor | `string \| undefined` にした。読むのは `worker/auth/allowlist.ts`（未設定なら空の一覧）を通す | reviewer（2026-12-28、PR-2） |

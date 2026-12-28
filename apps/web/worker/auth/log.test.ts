@@ -45,6 +45,45 @@ describe("UT-AU-049: sanitizeLogMessage", () => {
     expect(result).not.toContain("example.com");
   });
 
+  it("keeps the whitespace between parts as it is", () => {
+    expect(sanitizeLogMessage("a\t b@example.com\n\nc")).toBe("a\t <email>\n\nc");
+  });
+
+  it.each([
+    ["lowercase", "callback?email=member%40example.com failed"],
+    ["uppercase", "callback?email=member%40EXAMPLE.COM failed"],
+    ["mixed case hex", "callback?email=MEMBER%40example.com failed"],
+  ])("replaces a part containing URL-encoded %%40 (%s)", (_label, message) => {
+    const result = sanitizeLogMessage(message);
+
+    expect(result).toBe("<email> failed");
+    expect(result.toLowerCase()).not.toContain("member");
+  });
+
+  it("does not treat %4 or %41 as an email address", () => {
+    expect(sanitizeLogMessage("rate %4 and %41 ok")).toBe("rate %4 and %41 ok");
+  });
+
+  it("handles 100,000 characters without whitespace or @ quickly (linear time)", () => {
+    const long = "a".repeat(100_000);
+    const start = performance.now();
+    const result = sanitizeLogMessage(long);
+    const elapsed = performance.now() - start;
+
+    expect(result).toBe("a".repeat(200));
+    expect(elapsed).toBeLessThan(50);
+  });
+
+  it("handles 100,000 characters of many short parts quickly (linear time)", () => {
+    const long = "ab ".repeat(33_333);
+    const start = performance.now();
+    const result = sanitizeLogMessage(long);
+    const elapsed = performance.now() - start;
+
+    expect(result).toBe("ab ".repeat(67).slice(0, 200));
+    expect(elapsed).toBeLessThan(50);
+  });
+
   it("counts characters by code point (does not split a surrogate pair)", () => {
     const result = sanitizeLogMessage("🐟".repeat(201));
 
