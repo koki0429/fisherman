@@ -331,14 +331,15 @@ describe("UT-FT-043: API-021 の対象の釣り場がない・非表示", () => 
 });
 
 describe("UT-FT-044: API-020 のページング（FR-013）", () => {
-  it("50 件（うち 3 件は同じ時刻）: 20・20・10 件。新しい順で、同じ時刻は id の大きい順。重なり・抜けがない", async () => {
+  it("50 件（うち 3 件は同じ時刻で 1・2 ページ目の境目をまたぐ）: 20・20・10 件。新しい順で、同じ時刻は id の大きい順。重なり・抜けがない", async () => {
     const { cookie, userId } = await login(MEMBER, "太郎");
     const spotId = await insertSpot();
     const base = Date.now() - DAY_MS;
     const inserted: { id: string; at: number }[] = [];
     for (let index = 0; index < 50; index += 1) {
-      // 10・11・12 番目は同じ時刻
-      const at = index >= 10 && index <= 12 ? base + 10_000 : base + index * 1000;
+      // 29・30・31 番目は同じ時刻。新しい順で 19〜21 件目に並び、1・2 ページ目の境目をまたぐ
+      // （続きの条件が時刻だけだと、2 ページ目で 21 件目が抜ける）
+      const at = index >= 29 && index <= 31 ? base + 30_000 : base + index * 1000;
       const id = await insertCatch({ spotId, userId, createdAt: new Date(at) });
       inserted.push({ id, at });
     }
@@ -358,6 +359,10 @@ describe("UT-FT-044: API-020 のページング（FR-013）", () => {
 
     const ids = [...first.catches, ...second.catches, ...third.catches].map((item) => item.id);
     expect(ids).toEqual(expected);
+    // 同じ時刻の 3 件が、1 ページ目の最後の 2 件と 2 ページ目の最初の 1 件になっている
+    expect(
+      [first.catches[18], first.catches[19], second.catches[0]].map((item) => item?.createdAt),
+    ).toEqual([base + 30_000, base + 30_000, base + 30_000]);
     // 続きの印は、そのページの最後の (時刻, id)
     const last = first.catches.at(-1);
     expect(first.nextCursor).toBe(`${last?.createdAt}_${last?.id}`);
@@ -567,6 +572,8 @@ describe("UT-FT-047: API-020 の釣り場ごとの釣果", () => {
     ["1_x", "?cursor=1_x"],
     ["空", "?cursor="],
     ["釣り場ごとで 1_x", `?spotId=${MISSING_ID}&cursor=1_x`],
+    // spotId も cursor も形が違うときは、cursor を先に確かめて 400
+    ["形の違う spotId と 1_x", "?spotId=abc&cursor=1_x"],
   ])("続きの印が %s は 400 invalid_input", async (_label, query) => {
     const { cookie } = await login(MEMBER, "太郎");
 
