@@ -13,11 +13,14 @@ interface CatchCardProps {
   onRemoved: (id: string, message: MessageKey) => void;
 }
 
+// 長い URL や英数字の続く釣り場の名前・本文が、スマホの幅からはみ出さないように折り返す（子の要素にも効く）
+const cardStyle = { overflowWrap: "anywhere" } as const;
 // 本文の改行をそのまま出す（文字としてだけ出す。HTML として解釈しない。§4.7.2）
 const bodyStyle = { whiteSpace: "pre-wrap" } as const;
 
 // 釣果 1 件の表示（詳細設計 features.md §2.1 #35・§4.7.2。SCR-04 と SCR-07 で使う）。
-// 自分の投稿には「削除」を出す（§3.4）。通報と運営者の非表示の切り替えは F9 で足す
+// 自分の投稿には「削除」を出す（§3.4）。削除して一覧から消えたとき、フォーカスは一覧の側（onRemoved を
+// 受けた画面）が移す（ボタンがカードごと消えるため）。通報と運営者の非表示の切り替えは F9 で足す
 export function CatchCard({ item, onRemoved }: CatchCardProps) {
   const { handleApiError } = useAuth();
   const [pending, setPending] = useState(false);
@@ -57,7 +60,7 @@ export function CatchCard({ item, onRemoved }: CatchCardProps) {
   };
 
   return (
-    <article>
+    <article style={cardStyle}>
       <h2>
         <Link to={`/spots/${item.spot.id}`}>{item.spot.name}</Link>
       </h2>

@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -138,6 +138,8 @@ describe("UT-FT-111: TimelinePage と CatchCard", () => {
     const body = within(card).getByText(/朝まずめに/u);
     expect(body.textContent).toBe("朝まずめに\n<b>釣れた</b>");
     expect(body).toHaveStyle({ whiteSpace: "pre-wrap" });
+    // 長い URL などがスマホの幅からはみ出さないように、カードの中（釣り場の名前・本文も）を折り返す
+    expect(card).toHaveStyle({ overflowWrap: "anywhere" });
     expect(card.querySelector("b")).toBeNull();
     const time = within(card).getByText("2026-12-28 00:05");
     expect(time.tagName).toBe("TIME");
@@ -254,6 +256,8 @@ describe("UT-FT-112: 自分の投稿の削除", () => {
     });
 
     expect(screen.getByRole("status")).toHaveTextContent("削除しました。");
+    // 押したボタンはカードごと消えるので、フォーカスは文言の枠に移す（body に落とさない）
+    expect(screen.getByRole("status")).toHaveFocus();
     expect(cards()).toHaveLength(1);
     expect(screen.queryByRole("link", { name: "釣り場1" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "釣り場2" })).toBeInTheDocument();
@@ -269,7 +273,41 @@ describe("UT-FT-112: 自分の投稿の削除", () => {
 
     expect(await screen.findByText("見つかりません。")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("見つかりません。");
+    expect(screen.getByRole("status")).toHaveFocus();
     expect(cards()).toHaveLength(1);
+  });
+
+  it("続けて 2 件消すと、同じ「削除しました。」でも文言の中身を入れ替えて読み上げ直す", async () => {
+    const user = userEvent.setup();
+    mockedConfirm.mockReturnValue(true);
+    mockedDeleteCatch.mockResolvedValue(undefined);
+    mockedFetchCatches.mockResolvedValue({
+      status: "ok",
+      catches: [mine, catchItem(3, { isMine: true }), others],
+      nextCursor: null,
+    });
+    renderTimeline();
+    await screen.findByRole("link", { name: "釣り場1" });
+    const status = screen.getByRole("status");
+
+    await user.click((screen.getAllByRole("button", { name: "削除" }) as [HTMLElement])[0]);
+    await waitFor(() => {
+      expect(cards()).toHaveLength(2);
+    });
+    const first = status.firstElementChild;
+    expect(first).toHaveTextContent("削除しました。");
+    expect(status).toHaveFocus();
+
+    await user.click((screen.getAllByRole("button", { name: "削除" }) as [HTMLElement])[0]);
+    await waitFor(() => {
+      expect(cards()).toHaveLength(1);
+    });
+    // 同じ文言でも、前とは別の要素に入れ替わる（読み上げの仕組みが変化に気づく）
+    expect(status.firstElementChild).not.toBe(first);
+    expect(status.firstElementChild).toHaveTextContent("削除しました。");
+    expect(status).toHaveTextContent(/^削除しました。$/u);
+    expect(status).toHaveFocus();
+    expect(mockedDeleteCatch.mock.calls).toEqual([[mine.id], [uuid(3)]]);
   });
 
   it.each([

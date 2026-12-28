@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router";
@@ -183,6 +183,38 @@ describe("App routes", () => {
     expect(screen.getByRole("button", { name: "ログアウト" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "メニュー" })).toBeInTheDocument();
     expect(pathOf()).toBe("/");
+  });
+
+  it("resets SCR-06 when the header link moves /catches/new?spotId= to /catches/new", async () => {
+    const user = userEvent.setup();
+    stubApi([() => Response.json(memberMe)]);
+    vi.mocked(fetchSpots).mockResolvedValue({
+      status: "ok",
+      spots: [
+        {
+          id: catchItem.spot.id,
+          name: catchItem.spot.name,
+          lat: 9.9,
+          lng: 123.4,
+          fishingStatus: "unknown",
+          hidden: false,
+        },
+      ],
+    });
+    renderApp([`/catches/new?spotId=${catchItem.spot.id}`]);
+    const spotSelect = await screen.findByRole("combobox", { name: "釣り場" });
+    expect(spotSelect).toHaveValue(catchItem.spot.id);
+    await user.type(screen.getByRole("textbox", { name: "魚の種類" }), "アジ");
+
+    await user.click(screen.getByRole("link", { name: "釣果を投稿" }));
+
+    // 前に選んだ釣り場と入力が残らない（画面を作り直し、釣り場の一覧も読み直す）
+    expect(pathOf()).toBe("/catches/new");
+    await waitFor(() => {
+      expect(fetchSpots).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByRole("combobox", { name: "釣り場" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "魚の種類" })).toHaveValue("");
   });
 
   it("moves / to SCR-03 at /welcome before onboarding, under the header", async () => {

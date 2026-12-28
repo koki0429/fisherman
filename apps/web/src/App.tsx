@@ -1,4 +1,4 @@
-import { Outlet, Route, Routes } from "react-router";
+import { Outlet, Route, Routes, useLocation } from "react-router";
 import { AuthProvider } from "./auth/AuthProvider";
 import { RequireAuth, RequireOnboarding } from "./auth/RequireAuth";
 import { Header } from "./components/Header";
@@ -13,6 +13,13 @@ import { WelcomePage } from "./pages/WelcomePage";
 // 知らないパスで出す文言（詳細設計 auth.md §4.6・§4.7）。画面の ID はない
 function NotFound() {
   return <h1>{t("notFound")}</h1>;
+}
+
+// SCR-06 は ?spotId= が変わったら作り直す（ヘッダーの「釣果を投稿」で ?spotId= のない /catches/new に
+// 移ったとき、前に選んだ釣り場や入力が残らないように。features.md §4.7.1）
+function CatchNewRoute() {
+  const { search } = useLocation();
+  return <CatchNewPage key={search} />;
 }
 
 // ログインが必要な画面の共通の枠。門番（RequireAuth）を通ったあとにだけ、ヘッダーと中身を出す
@@ -52,7 +59,7 @@ export function App() {
             {/* SCR-04 タイムライン（FR-001: ログインして同意したあとに出る） */}
             <Route index element={<TimelinePage />} />
             {/* SCR-06 釣果の投稿（?spotId= で釣り場を選んだ状態） */}
-            <Route path="/catches/new" element={<CatchNewPage />} />
+            <Route path="/catches/new" element={<CatchNewRoute />} />
             <Route path="*" element={<NotFound />} />
           </Route>
         </Route>

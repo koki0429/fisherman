@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { SubmitEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import type { SpotSummary } from "../../shared/api";
@@ -55,6 +55,11 @@ const FIELD_ORDER: readonly CreateCatchField[] = [
   "body",
 ];
 
+// 数の欄の文字を送る値にする（空なら「なし」）
+function countValue(value: string): number | null {
+  return value === "" ? null : Number(value);
+}
+
 function fieldMessage(field: CreateCatchField, error: CreateCatchError): string {
   return t(fieldErrorKeys[field]?.[error] ?? errorKeys[error], maxParams[field]);
 }
@@ -87,6 +92,8 @@ export function CatchNewPage() {
   const [pending, setPending] = useState(false);
   const [submitError, setSubmitError] = useState<MessageKey | null>(null);
   const id = useId();
+  // 数の欄。読めない値（「1e」など）はブラウザが value を空にするので、validity.badInput で見分ける
+  const countRef = useRef<HTMLInputElement>(null);
   const presetSpotId = searchParams.get("spotId");
 
   useEffect(() => {
@@ -165,14 +172,16 @@ export function CatchNewPage() {
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSubmitError(null);
+    const badCount = countRef.current?.validity.badInput === true;
     const result = validateCreateCatch(
       {
         spotId: values.spotId,
         caughtOn: values.caughtOn,
         species: values.species,
         sizeText: values.sizeText,
-        // 数の欄が空なら「なし」。そのほかは数値にして規則で確かめる（1.5 などは規則が止める）
-        count: values.count === "" ? null : Number(values.count),
+        // 数の欄が空なら「なし」。そのほかは数値にして規則で確かめる（1.5 などは規則が止める）。
+        // 読めない値は空に見えるが「なし」にせず、NaN にして規則に止めてもらう（fieldInvalidCount）
+        count: badCount ? Number.NaN : countValue(values.count),
         body: values.body,
       },
       today,
@@ -263,7 +272,14 @@ export function CatchNewPage() {
         {fieldError("sizeText")}
         <p>
           <label htmlFor={`${id}-count`}>{t("catchCountLabel")}</label>
-          <input type="number" min={1} max={999} step={1} {...fieldProps("count", false)} />
+          <input
+            type="number"
+            min={1}
+            max={999}
+            step={1}
+            ref={countRef}
+            {...fieldProps("count", false)}
+          />
         </p>
         {fieldError("count")}
         <p>

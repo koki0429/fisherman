@@ -197,6 +197,25 @@ describe("UT-FT-113: CatchNewPage", () => {
     expect(mockedCreateCatch).not.toHaveBeenCalled();
   });
 
+  it("数の欄に読めない値（「1e」など。ブラウザは空に見せる）があれば、数なしで送らずに理由を出す", async () => {
+    const user = userEvent.setup();
+    const fields = await renderForm();
+    await user.selectOptions(fields.spotSelect, uuid(1));
+    // ブラウザは読めない値を value では空にし、validity.badInput だけで知らせる（jsdom は作らないので偽物にする）
+    vi.spyOn(fields.count as HTMLInputElement, "validity", "get").mockReturnValue({
+      badInput: true,
+    } as ValidityState);
+    expect(fields.count).toHaveValue(null);
+
+    await user.click(fields.submit);
+
+    expect(fields.count).toHaveFocus();
+    expect(fields.count).toHaveAttribute("aria-invalid", "true");
+    expect(fields.count).toHaveAccessibleDescription("1〜999 の整数で入力してください。");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(mockedCreateCatch).not.toHaveBeenCalled();
+  });
+
   it("今日より後の釣った日・長すぎる本文（バイト数）の理由", async () => {
     const user = userEvent.setup();
     const fields = await renderForm();
