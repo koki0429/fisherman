@@ -1,0 +1,1053 @@
+# 詳細設計書: 釣り場・釣果・タイムライン・地図・通報と非表示・利用規約
+
+| 版 | 日付 | 作成 | 承認 | 変更内容 |
+|---|---|---|---|---|
+| 0.1 | 2026-12-28 | Claude（設計担当） | 未承認 | 初版 |
+
+- 対応要件（`docs/requirements/requirements.md` 版 1.1）:
+  - 釣り場: FR-020（登録）、FR-021（料金）、FR-022（釣りの可否）、FR-023（情報源と確認日）、FR-024（変更履歴）、FR-025（注意書き）、FR-026（SNS の情報の表示）
+  - 釣果: FR-010（投稿）、FR-011（自分の投稿の削除）、FR-013（タイムライン）、FR-014（地図）
+  - 通報・非表示: FR-030（通報）、FR-032（運営者による非表示）
+  - そのほか: FR-042（利用規約・プライバシーポリシーのページ。文面は指示者が確認する）、FR-001 の受入基準の残り（ログイン後にタイムラインが表示される。`auth.md` §9.1）
+  - 非機能: NFR-001（性能）、NFR-002（とくに (1) 401・(2) 他人の釣果の 403・(3) 運営者の API の 403 の UT）、NFR-004（費用）、NFR-005（現在地を取らない・プライバシーポリシーの項目）、NFR-006（カバレッジ 100%）、NFR-007（スマホの画面の大きさの E2E）
+- 対応基本設計: `docs/design/basic-design.md` 版 1.0（承認済み）の §3（画面）・§4（API・共通のきまり・入力の規則・SNS の URL の条件）・§5（データモデル）・§6.4（権限の表）・§7.1〜7.2（性能・セキュリティ）・§7.5（無料枠）・§8（カバレッジの対象外 CX-1〜6）、`docs/decisions/ADR-0004-map.md`
+  - 画面: SCR-04（タイムライン）、SCR-05（地図）、SCR-06（釣果の投稿。編集は対象外）、SCR-07（釣り場の詳細。通報の履歴は対象外）、SCR-08（釣り場の登録）、SCR-09（釣り場の情報の編集）、SCR-10（通報）、SCR-12・13（利用規約・プライバシーポリシーの本文）、SCR-14（通報の一覧。対応状況の変更は対象外）、SCR-15（共通のヘッダーのメニュー）
+  - API: API-020・021・023（釣果）、API-030〜034（釣り場）、API-050（通報）、API-060・062・063（運営者）
+- **対象外（CR-005。12/31 の初回リリースの後）**: FR-006（退会）、FR-012（釣果の編集。API-022・`/catches/:id/edit`）、FR-027（SNS 要約の取り込み。API-040・SCR-11）、FR-031（通報の履歴と対応状況。API-035・API-061）、FR-040（投稿回数の制限。`rate_limit` テーブル・429）、FR-041（Turnstile）。基本設計書の該当部分は、後に実装するときの設計としてそのまま残る（CR-005）。本書の作りは、後から足すときに作り直しが要らない形にする（§2.2 の列、§2.4 の表、§4.5 の `ErrorCode`）。
+- **ログインの機能の仕組みをそのまま使う**（`docs/design/detailed/auth.md` 版 0.11）: ①〜④ の確認の順番（`requireMember`・`checkWriteOrigin`・`limitBody`・`requireOnboarded`。auth.md §3.2・§3.3）、エラーの形と `errorResponse`（auth.md §4.5）、予期しない例外の `handleUnexpectedError`（auth.md §2.1 #15）、本文の大きさの上限（auth.md §4.8 の「以後の機能」の行に従い、API ごとの上限を §2.4 で決める）、画面の `request`・`ApiError`・`handleApiError`（auth.md §2.1 #22・#23・§4.6）、i18n の辞書（`src/i18n/messages.ts`）、門番の `RequireAuth`・`RequireOnboarding`（auth.md §2.1 #24）、UT のヘルパー（`signInOnboarded`・`apiRequest`・`failingDb`。auth.md §2.1 #37）。
+- **前提**: ログインの機能の PR-6（`feat/FR-004-welcome`。SCR-03 と `/welcome` のルート、文言 `errorInvalidInput`・`errorUnknown`）が先に main にマージされていること。本書の PR は、どれもその後の main から作る。
+- 本書の作成時、設計担当はネットワークに接続していない。パッケージの版・ライセンス・設定の書き方で、入れた版で確かめる必要があるものは「要確認」と書き、§10.1 にまとめた。**要確認の点は、実装の PR で、入れた版の型定義と UT で確かめる。** UT の期待値（何が保存されるか、何が返るか）は本書で決めた値を変えない。書き方が本書の想定と違ったときは、同じ結果になる別の書き方に替え、本書を改訂する。
+- 本書の PR の番号は「PR-F1〜F10」と書く（auth.md の PR-0〜6 と区別するため）。
+
+## 1. 処理概要
+
+1. **釣り場の登録（FR-020）**: メンバーは地図（SCR-05）を長押し（パソコンはクリック）して位置を選び、確認の表示から SCR-08 に移って名前を付ける。API-031 が `spot` に 1 行（料金・釣りの可否は「未確認」）と、変更履歴 `spot_change` に「登録」の 1 行を、1 つのまとまり（D1 の batch）で保存する。
+2. **釣り場の情報の更新（FR-021〜024）**: SCR-09 で料金・釣りの可否と、それぞれの情報源・補足・URL・確認日、変更の備考を入力する。API-033 は、画面とサーバーで同じ規則（`shared/validation/`）で確かめたあと、**前の値と違う項目だけ** を 1 項目 1 行で `spot_change` に残し、`spot` を更新する。2 人が同時に編集したときは、あとから保存した人に 409 を返す（読み込んだ時点の `version` を送る。§3.2）。
+3. **釣り場の詳細（FR-023・025・026）**: SCR-07 は、料金・釣りの可否のそれぞれの横に、情報源・確認日・入力したメンバーを出す。情報源が「SNS の投稿」の値には「SNS の情報」の印と、元の投稿へのリンク（新しいタブ、`rel="noopener noreferrer"`）を出す。注意書き（FR-025）は、すべての釣り場の詳細に出す。この釣り場の釣果（API-020 の `spotId`）と変更履歴（API-034）も出す。
+4. **釣果の投稿とタイムライン（FR-010・013）**: SCR-06 で釣り場（登録済みから選ぶ）・釣った日などを入力し、API-021 が `catch_post` に 1 行を保存する。SCR-04 は API-020 で新しい順に 20 件ずつ読み、下までスクロールすると次の 20 件を読む。
+5. **自分の投稿の削除（FR-011）**: API-023 は本人の行だけを消す。他人の投稿は 403。
+6. **地図（FR-014・022）**: SCR-05 は、開いたときに初めて MapLibre を読み込み（NFR-001）、API-030 の釣り場を、釣りの可否の色のピンで出す（禁止 = 赤、条件付き = 黄、釣り可 = 青、未確認 = 灰。凡例と一覧の文字でも示す）。ピンを押すと SCR-07 に移る。地図のタイルはブラウザが OpenFreeMap から直接読む（Worker を通さない）。
+7. **通報（FR-030）**: 他人の釣果と釣り場に「通報」のボタンを出し、SCR-10 で理由（6 種類）とメモ（200 文字まで）を送る（API-050）。運営者は SCR-14（API-060）で一覧を見る。
+8. **非表示（FR-032）**: 運営者は SCR-14・SCR-04・SCR-07 から、釣果・釣り場を非表示にし、元に戻せる（API-062・063）。非表示のものは、運営者以外には API でも画面でも出ない（存在しないものと同じ 404）。釣り場を非表示にすると、その釣り場の釣果も運営者以外には出ない（基本設計 §5.2）。
+9. **利用規約・プライバシーポリシー（FR-042・NFR-005）**: auth.md の PR-5 で置いた仮のページ（`src/pages/LegalPages.tsx`）の中身を、本文に置き換える。文面の案は §4.9。**文面は指示者が確認してからマージする。**
+
+範囲外（本書で作らないもの）: CR-005 の 6 件、釣り場の名前と位置の修正（U-04 = 作らない。登録を間違えたときは運営者が非表示にして登録し直す）、写真・天気・潮汐・地名検索（要件定義書 §3）、ログインした状態の E2E（U-05。§6.3 の注）。
+
+## 2. モジュール構成（ファイル・関数）
+
+### 2.1 作る・変えるファイル
+
+「新」は新しく作るファイル、「変」は既存のファイルの変更、「消」は消すファイル。パスは `apps/web/` からの相対パス（#30・#31 を除く）。「PR」の列は §9 の PR の番号。
+
+**Worker（API）と共通**
+
+| # | ファイル | 新/変 | 役割 | 主な関数・値 | 対応要件 | PR |
+|---|---|---|---|---|---|---|
+| 1 | `worker/db/schema.ts` | 変 | `spot`・`catchPost`・`spotChange`・`report` のスキーマを足す（§2.2）。既存の 5 つは変えない | `spot`、`catchPost`、`spotChange`、`report` | FR-010, FR-020〜024, FR-030, FR-032 | F1 |
+| 2 | `migrations/0002_features.sql` ほか `meta/` | 新 | `pnpm db:generate --name features` で生成する（手で書かない。CX-4・CX-5） | ― | 同上 | F1 |
+| 3 | `shared/domain.ts` | 新 | 値の一覧（料金・釣りの可否・情報源・通報の理由・通報の対象・変更履歴の項目）。画面とサーバーで同じものを使う | `FEE_STATUSES`、`FISHING_STATUSES`、`INFO_SOURCES`、`REPORT_REASONS`、`REPORT_TARGET_TYPES`、`SPOT_CHANGE_FIELDS`、各型 | FR-021〜024, FR-030 | F1 |
+| 4 | `shared/api.ts` | 変 | §4 の要求・応答の型を足す（§4.4〜4.7）。`ErrorCode` は変えない（§4.5） | `SpotSummary`、`SpotListResponse`、`SpotDetailResponse`、`SpotInfo`、`CreateSpotRequest`、`CreatedResponse`、`UpdateSpotRequest`、`UpdateSpotResponse`、`SpotChangeItem`、`SpotChangesResponse`、`CatchItem`、`CatchListResponse`、`CreateCatchRequest`、`CreateReportRequest`、`AdminReportItem`、`AdminReportsResponse`、`VisibilityRequest`、`OkResponse` | ― | F1 |
+| 5 | `worker/middleware/body-limit.ts` | 変 | 本文の大きさの上限を API ごとに選ぶ（§2.4）。既存の `MAX_REQUEST_BODY_BYTES = 1024` は既定の上限として残す | `maxBodyBytes(method, path)`、`limitBody`（中で上限ごとの `bodyLimit` を 1 回だけ作って選ぶ） | NFR-002 | F1 |
+| 6 | `worker/lib/ids.ts` | 新 | ID（UUID）の形の判定。形の違う ID は D1 を読まずに 404 | `isUuid(value)`、`newId()`（`crypto.randomUUID()`） | NFR-002 | F1 |
+| 7 | `worker/lib/cursor.ts` | 新 | ページングの「続きの印」の作成と読み取り（§4.1） | `encodeCursor(createdAt, id)`、`decodeCursor(value)`（不正なら `null`） | FR-013, FR-024 | F1 |
+| 8 | `worker/lib/json-body.ts` | 新 | 本文を JSON のオブジェクトとして読む（読めない・配列・`null` は `null`）。`me.ts` の `isPlainObject` と同じ判定。`me.ts` は変えない | `readJsonObject(c)`、`isPlainObject(value)` | NFR-002 | F1 |
+| 9 | `worker/lib/viewer.ts` | 新 | 非表示のものを見られるか（運営者か）。毎回 `isAdminEmail` で判定する（基本設計 §6.2） | `canSeeHidden(env, member)` | FR-032 | F1 |
+| 10 | `shared/text.ts` | 変 | 改行の正規化を足す | `normalizeNewlines(text)`（`\r\n`・`\r` → `\n`）。既存の 2 つは変えない | NFR-002 | F2 |
+| 11 | `shared/validation/text-field.ts` | 新 | 自由入力の文字の規則（§4.2.1）。表示名（`display-name.ts`）と同じ考え方で、1 行の項目と複数行の項目を分ける。`display-name.ts` は変えない | `validateText(input, rule)`、`TextRule`、`TextError` | NFR-002, FR-010, FR-021〜024, FR-030 | F2 |
+| 12 | `shared/date.ts` | 新 | フィリピン時間の今日、`YYYY-MM-DD` の判定、日時の表示の形 | `manilaToday(now)`、`isIsoDate(value)`、`formatManilaDateTime(ms)` | FR-010, FR-023 | F2 |
+| 13 | `shared/validation/sns-url.ts` | 新 | SNS の投稿の URL の条件（基本設計 §4.4）。正規化した形を返す | `ALLOWED_SNS_HOSTS`、`normalizeSnsUrl(input)` | FR-023, FR-026, NFR-002 | F2 |
+| 14 | `shared/validation/spot.ts` | 新 | 釣り場の登録と、情報の更新の規則（§4.2.2・4.2.3） | `roundCoordinate(value)`、`validateCreateSpot(input)`、`validateSpotInfo(kind, input, today)`、`validateUpdateSpot(input, today)` | FR-020〜024 | F2 |
+| 15 | `shared/validation/catch.ts` | 新 | 釣果の投稿の規則（§4.2.4） | `validateCreateCatch(input, today)` | FR-010 | F2 |
+| 16 | `shared/validation/report.ts` | 新 | 通報の規則（§4.2.5） | `validateCreateReport(input)` | FR-030 | F2 |
+| 17 | `worker/lib/spot-diff.ts` | 新 | 今の値と、確かめたあとの新しい値を比べ、変わった項目の一覧を決まった順番で返す（純粋な関数） | `diffSpotInfo(current, next)` → `{ field, oldValue, newValue }[]` | FR-024 | F3 |
+| 18 | `worker/routes/spots.ts` | 新 | API-030〜034 | `spotRoutes`（Hono） | FR-014, FR-020〜026, FR-032 | F3 |
+| 19 | `worker/routes/catches.ts` | 新 | API-020・021・023 | `catchRoutes`（Hono） | FR-010, FR-011, FR-013, FR-032 | F4 |
+| 20 | `worker/middleware/admin.ts` | 新 | ⑤ 運営者の確認。運営者でなければ 403 `forbidden`（基本設計 §4.2） | `requireAdmin` | FR-032, NFR-002 | F5 |
+| 21 | `worker/routes/reports.ts` | 新 | API-050 | `reportRoutes`（Hono） | FR-030 | F5 |
+| 22 | `worker/routes/admin.ts` | 新 | API-060・062・063。最初に `requireAdmin` を付ける | `adminRoutes`（Hono） | FR-030, FR-032 | F5 |
+| 23 | `worker/app.ts` | 変 | §3.3 の 6 の位置に、ルートを 1 行ずつ足す（`/spots`・`/catches`・`/reports`・`/admin`）。順番の 1〜5・7・8 は変えない | ― | ― | F3〜F5 |
+| 24 | `test/api-inventory.ts` | 新 | Worker の UT 用（CX-1）。`/api/auth/*` 以外の API の一覧（メソッド・パス・書き込みか・運営者用か・例の ID）。UT-FT-010〜014 がこれを使う | `API_INVENTORY` | NFR-002 | F3（F4・F5 で行を足す） |
+| 25 | `test/feature-helpers.ts` | 新 | Worker の UT 用（CX-1）。D1 に釣り場・釣果・通報を直接入れる、行を数える、テーブルを空にする | `insertSpot(values)`、`insertCatch(values)`、`insertReport(values)`、`countFeatureRows(table)`、`resetFeatureTables()` | ― | F1 |
+| 26 | `worker/api-matrix.test.ts` | 新 | 全 API の 401・403・415・413・500 の UT（UT-FT-010〜014）。`test/api-inventory.ts` を読んで、表のすべての行で確かめる | ― | NFR-002 | F3（F4・F5 は一覧に足すだけ） |
+
+**画面（React）**
+
+| # | ファイル | 新/変 | 役割 | 主な関数・値 | 対応要件 | PR |
+|---|---|---|---|---|---|---|
+| 27 | `src/api.ts` | 変 | 本書の API を呼ぶ関数を **まとめて** 足す（画面の PR どうしで、このファイルの取り合いにならないように F2 で入れる）。どれも共通の `request` を通す。書き込みは `sendJson(method, path, body?)`（`Content-Type: application/json` を必ず付ける。本文のない DELETE も。auth.md §4.1）。クエリは `URLSearchParams` で作る。`fetchHealth` と、その UT は消す（§10.2 P-F12） | `fetchSpots`、`fetchSpot`、`createSpot`、`updateSpot`、`fetchSpotChanges`、`fetchCatches`、`createCatch`、`deleteCatch`、`createReport`、`fetchAdminReports`、`setCatchVisibility`、`setSpotVisibility` | FR-010〜014, FR-020〜026, FR-030, FR-032 | F2 |
+| 28 | `src/i18n/messages.ts` | 変 | §4.8 の文言を **まとめて** 足す（F2）。値の一覧（料金など）の文言の対応は #29 | ― | FR-043 | F2 |
+| 29 | `src/i18n/labels.ts` | 新 | 値（`shared/domain.ts`）から文言の鍵への対応。`Record<値, MessageKey>` にして、値を足したときの書き漏れを型で見つける | `feeStatusLabel`、`fishingStatusLabel`、`infoSourceLabel`、`reportReasonLabel`、`spotChangeFieldLabel`、`targetStateLabel` | FR-043 | F2 |
+| 30 | `src/i18n/index.ts` | 変 | `t(key, params?)`: 文言の `{名前}` を `params` の値に置き換える（例: `{max} 文字までです`）。`params` がなければ今のまま | `t` | FR-043 | F2 |
+| 31 | `/eslint.config.js`（リポジトリの直下） | 変 | 基本設計 §7.2 の lint の禁止: JSX の `dangerouslySetInnerHTML`、`setHTML`・`innerHTML`・`outerHTML`・`insertAdjacentHTML` の使用を `no-restricted-syntax` で禁止する（`apps/web/src/**` と `apps/web/shared/**`）。CX-3 | ― | NFR-002, HNS-021 | F2 |
+| 32 | `src/dialogs.ts` | 新 | 削除の確認（`window.confirm`）を 1 つの関数にする。jsdom の `window.confirm` は動かないので、UT はこのファイルを偽物にする（auth.md の `src/navigation.ts` と同じ考え方）。このファイル自体の UT は `window.confirm` を `vi.spyOn` で置き換えて確かめる | `confirmAction(message)` | FR-011 | F6 |
+| 33 | `src/hooks/usePagedList.ts` | 新 | 「続きの印」の一覧を読む共通の仕組み（最初の読み込み・続きの読み込み・読み直し・エラー）。エラーは `handleApiError` に渡し、401・同意前以外は画面に出す状態にする | `usePagedList(fetchPage)` → `{ items, status, hasMore, loadMore, reload, remove }` | FR-013, FR-024 | F6 |
+| 34 | `src/components/LoadMore.tsx` | 新 | 「もっと見る」のボタンと、画面の下に来たら自動で押す仕組み（`IntersectionObserver`。ない環境ではボタンだけ） | `LoadMore` | FR-013 | F6 |
+| 35 | `src/components/CatchCard.tsx` | 新 | 釣果 1 件の表示（SCR-04 と SCR-07 で使う）。自分の投稿には「削除」。F9 で「通報」と運営者の「非表示にする／表示に戻す」を足す | `CatchCard` | FR-010, FR-011, FR-013 | F6（F9 で変） |
+| 36 | `src/pages/TimelinePage.tsx` | 新 | SCR-04 | `TimelinePage` | FR-001, FR-013 | F6 |
+| 37 | `src/pages/CatchNewPage.tsx` | 新 | SCR-06（投稿だけ。編集は FR-012） | `CatchNewPage` | FR-010 | F6 |
+| 38 | `src/pages/HomePage.tsx`・`HomePage.test.tsx` | 消 | SCR-04 の仮の画面。#36 に置き換える（auth.md §2.1 #28、§10.2 P-7） | ― | ― | F6 |
+| 39 | `src/components/Header.tsx` | 変 | SCR-15 のメニュー（§4.7）。運営者には「通報の一覧」も。ログアウトの動きは変えない | `Header` | FR-005, FR-032 | F6 |
+| 40 | `src/App.tsx` | 変 | §4.7 のルートを足す（F6・F7・F8・F9 がそれぞれの行を足す）。地図の画面は `lazy` で読み込む | `App` | ― | F6〜F9 |
+| 41 | `src/map/config.ts` | 新 | 地図の決まった値（スタイルの URL、最初の中心とズーム） | `MAP_STYLE_URL`、`MAP_INITIAL_VIEW` | FR-014 | F7 |
+| 42 | `src/map/spot-features.ts` | 新 | 判断の処理（ADR-0004）: 釣り場の一覧から GeoJSON を作る、ピンの色、凡例、ピンの色の MapLibre の式、地図を押した場所にあるピンから釣り場の ID を決める | `toFeatureCollection(spots)`、`PIN_COLORS`、`legendItems()`、`circleColorExpression()`、`spotIdFromFeatures(features)` | FR-014, FR-022 | F7 |
+| 43 | `src/map/pointer.ts` | 新 | 長押しとクリックの判定（純粋な状態の機械。時計は引数で受ける）。長押し（500ms、動きが 10px 以内）とマウスのクリック → 「場所を選んだ」、ピンの上のタップ・クリック → 「釣り場を選んだ」、タッチのあとに来るクリックは無視 | `createMapPointer(options)` → `{ touchStart, touchMove, touchEnd, click, dispose }` | FR-014, FR-020 | F7 |
+| 44 | `src/map/MapCanvas.tsx` | 新 | **CX-6（地図描画の薄いラッパー。カバレッジの対象外）**。MapLibre の地図を作り、GeoJSON の `source` と円の `layer` を足し、地図の出来事を #43 に渡すだけ。吹き出し（Popup）は使わない（`setHTML` を使う場面を作らない）。判断はすべて #42・#43 に置く | `MapCanvas`（`spots`・`onSelectSpot`・`onPickLocation`・`onError` を受ける） | FR-014 | F7 |
+| 45 | `src/pages/MapPage.tsx` | 新 | SCR-05。`MapCanvas`、凡例、場所を選んだときの確認の表示、釣り場の一覧（地図が使えない人・読めないときのため）、「地図を表示できません」 | `MapPage`（`default export`。`lazy` で読む） | FR-014, FR-020, FR-022 | F7 |
+| 46 | `public/_headers` | 新 | 基本設計 §1.4 #5・§7.2 の HTTP ヘッダー（§4.7.3）。地図に要る `https://tiles.openfreemap.org` と `blob:` を含める | ― | NFR-002, NFR-005 | F7 |
+| 47 | `e2e/map.spec.ts`、`e2e/fixtures/map-style.json` | 新 | 地図の E2E（§6.3。CX-6 の代わりの確かめ方）。API と地図のタイルは `page.route` で偽物にする（ログインもしない。アプリのコードに抜け道は作らない） | ― | FR-014, NFR-007 | F7 |
+| 48 | `playwright.config.ts` | 変 | スマホの画面の大きさのプロジェクト（`devices["Pixel 7"]`）を足す（NFR-007。CX-3） | ― | NFR-007 | F7 |
+| 49 | `src/components/SpotInfoView.tsx` | 新 | 料金・釣りの可否のどちらか 1 つの表示（値・メモ・情報源・補足・確認日・入力したメンバー・「SNS の情報」の印とリンク） | `SpotInfoView` | FR-021〜023, FR-026 | F8 |
+| 50 | `src/pages/SpotDetailPage.tsx` | 新 | SCR-07（注意書き、料金・釣りの可否、この釣り場の釣果、変更履歴） | `SpotDetailPage` | FR-021〜026 | F8 |
+| 51 | `src/pages/SpotNewPage.tsx` | 新 | SCR-08 | `SpotNewPage` | FR-020 | F8 |
+| 52 | `src/pages/SpotEditPage.tsx` | 新 | SCR-09 | `SpotEditPage` | FR-021〜024 | F8 |
+| 53 | `src/components/ReportDialog.tsx` | 新 | SCR-10（通報の入力。ページの中に開く囲み） | `ReportDialog` | FR-030 | F9 |
+| 54 | `src/components/VisibilityToggle.tsx` | 新 | 運営者の「非表示にする／表示に戻す」 | `VisibilityToggle` | FR-032 | F9 |
+| 55 | `src/pages/AdminReportsPage.tsx` | 新 | SCR-14（一覧と、対象の非表示・解除だけ。対応状況の変更は FR-031） | `AdminReportsPage` | FR-030, FR-032 | F9 |
+| 56 | `src/auth/RequireAuth.tsx` | 変 | `RequireAdmin` を足す: 運営者でなければ文言 `notFound` だけを出す（運営者の画面があることも知らせない。API も呼ばない） | `RequireAdmin` | FR-032, NFR-002 | F9 |
+| 57 | `src/i18n/legal.ts` | 新 | 利用規約・プライバシーポリシーの本文（§4.9。指示者が確認した文）。見出しと段落の並び | `termsContent`、`privacyContent` | FR-042, NFR-005, FR-043 | F10 |
+| 58 | `src/pages/LegalPages.tsx` | 変 | 仮のページ（auth.md §2.1 #42）を、#57 を表示する形に置き換える。公開のページのまま（門番の外、API を呼ばない） | `TermsPage`、`PrivacyPage` | FR-042 | F10 |
+| 59 | `e2e/legal.spec.ts` | 新 | ログインなしで SCR-01 から SCR-12・13 を開ける（FR-042 の受入基準） | ― | FR-042 | F10 |
+| 60 | `vitest.client.config.ts` | 変 | カバレッジの `exclude` に `src/map/MapCanvas.tsx` を足す（**CX-6 だけ**。承認済みの種類。CX-3） | ― | NFR-006 | F7 |
+| 61 | `docs/test/ut-report-features.md` | 新 | UT の報告書（`phase-implement` のテンプレートから。CI の URL・コミット・カバレッジの値） | ― | NFR-006, NFR-009 | F9 |
+
+- テストのファイル（`*.test.ts`・`*.test.tsx`）は、上の各ファイルの隣に置く（既存のやり方と同じ）。
+- `worker/routes/me.ts` と `shared/validation/display-name.ts` は変えない（動いているものを変えない。同じ判定の関数が 2 つになるが、まとめるのは初回リリースの後でよい）。
+
+### 2.2 D1 のテーブルと索引
+
+列名は D1 では `snake_case`、Drizzle のプロパティ名は `camelCase`（auth.md §2.4 と同じ）。日時は `integer(..., { mode: "timestamp_ms" })`。「釣った日」「確認日」は `YYYY-MM-DD` の文字（基本設計 §5.1）。ID は `crypto.randomUUID()`（UUID。推測されにくい）。値の一覧（料金の値など）の正しさは API で確かめ、DB の CHECK 制約は付けない（規則を `shared/` の 1 か所にするため）。
+
+D1 は外部キーの制約を守らせる（要確認 C-F08）。`user` を消したとき（FR-006 の手順。初回リリースの後）に備え、入力したメンバーなどの列は `ON DELETE SET NULL`（U-02 = 残して「退会したメンバー」と出す）、釣果は `ON DELETE CASCADE`（基本設計 §6.6 で消すもの）にする。
+
+**`spot`（釣り場）**
+
+| 列 | 型 | NULL | 既定 | 中身 |
+|---|---|---|---|---|
+| `id` | text | 不可 | ― | 主キー。UUID |
+| `name` | text | 不可 | ― | 名前（1〜50 文字）。登録のあとは変えない（U-04） |
+| `lat`・`lng` | real | 不可 | ― | 緯度・経度。小数 6 桁に丸めた値 |
+| `fee_status` | text | 不可 | `'unknown'` | `free`・`paid`・`unknown` |
+| `fee_note` | text | 可 | ― | 料金のメモ（`paid` のときだけ。100 文字まで） |
+| `fee_source` | text | 可 | ― | `sign`・`government`・`word_of_mouth`・`sns`・`other`（`unknown` のときは空） |
+| `fee_source_note` | text | 可 | ― | 情報源の補足（50 文字まで） |
+| `fee_source_url` | text | 可 | ― | SNS の投稿の URL（`sns` のときだけ。正規化した形） |
+| `fee_checked_on` | text | 可 | ― | 確認日 `YYYY-MM-DD` |
+| `fee_updated_by` | text | 可 | ― | 料金を最後に変えたメンバー。`user.id` への外部キー（`ON DELETE SET NULL`） |
+| `fishing_status` | text | 不可 | `'unknown'` | `allowed`・`conditional`・`banned`・`unknown` |
+| `fishing_note`・`fishing_source`・`fishing_source_note`・`fishing_source_url`・`fishing_checked_on`・`fishing_updated_by` | （料金と同じ） | 可 | ― | 釣りの可否の同じ組。`fishing_note` は `conditional`・`banned` のときだけ（200 文字まで） |
+| `created_by` | text | 可 | ― | 登録したメンバー（外部キー、`ON DELETE SET NULL`） |
+| `created_at`・`updated_at` | integer（ms） | 不可 | ― | `updated_at` は情報の更新の日時で、API-033 の `version` に使う（§3.2）。非表示・解除では変えない |
+| `hidden_at` | integer（ms） | 可 | ― | 非表示にした日時。表示中は空 |
+| `hidden_by` | text | 可 | ― | 非表示にした運営者（外部キー、`ON DELETE SET NULL`） |
+
+索引: 主キーだけ（§10.2 P-F01）。地図の一覧（API-030）は、全部の行を読むので索引で減らせない。並べ替えも画面で行う（名前の順）。
+
+**`catch_post`（釣果）**
+
+| 列 | 型 | NULL | 中身 |
+|---|---|---|---|
+| `id` | text | 不可 | 主キー。UUID |
+| `spot_id` | text | 不可 | `spot.id` への外部キー（釣り場は消さないので `ON DELETE` は付けない） |
+| `user_id` | text | 不可 | 投稿したメンバー。`user.id` への外部キー（`ON DELETE CASCADE`） |
+| `caught_on` | text | 不可 | 釣った日 `YYYY-MM-DD` |
+| `species`・`size_text` | text | 可 | 魚の種類・大きさ（それぞれ 50 文字まで） |
+| `count` | integer | 可 | 数（1〜999） |
+| `body` | text | 可 | 本文（500 文字まで。改行を含められる） |
+| `created_at`・`updated_at` | integer（ms） | 不可 | `updated_at` は編集（FR-012）のための列。本書の範囲では `created_at` と同じ値 |
+| `hidden_at`・`hidden_by` | | 可 | `spot` と同じ |
+
+索引:
+- `catch_post_created_idx`: (`created_at`, `id`)。タイムライン（新しい順、同じ時刻は `id` で並べる）
+- `catch_post_spot_created_idx`: (`spot_id`, `created_at`, `id`)。釣り場ごとの釣果
+- `catch_post_user_idx`: (`user_id`)。退会の削除（FR-006）と、`ON DELETE CASCADE` の探索
+- 基本設計 §5.2 の「非表示でないもの」の部分の索引（`WHERE hidden_at IS NULL`）にはしない。運営者は非表示のものも同じ並びで見るため、同じ索引を使えるようにする（§10.2 P-F01）
+
+**`spot_change`（釣り場の変更履歴）**
+
+| 列 | 型 | NULL | 中身 |
+|---|---|---|---|
+| `id` | text | 不可 | 主キー。UUID |
+| `spot_id` | text | 不可 | `spot.id` への外部キー |
+| `field` | text | 不可 | 変えた項目。`created`（登録）か、`shared/domain.ts` の `SPOT_CHANGE_FIELDS` の 12 個（`fee_status`・`fee_note`・`fee_source`・`fee_source_note`・`fee_source_url`・`fee_checked_on`・`fishing_status`・`fishing_note`・`fishing_source`・`fishing_source_note`・`fishing_source_url`・`fishing_checked_on`） |
+| `old_value`・`new_value` | text | 可 | 変更前・変更後の値（保存した形の文字。値の一覧は記号のまま。空は NULL）。`created` の行は `old_value` が空、`new_value` が名前 |
+| `note` | text | 可 | 変更の備考（100 文字まで）。1 回の保存の行すべてに同じ値 |
+| `changed_by` | text | 可 | 変えたメンバー（外部キー、`ON DELETE SET NULL`） |
+| `changed_at` | integer（ms） | 不可 | 1 回の保存の行すべてに同じ値 |
+
+索引: `spot_change_spot_changed_idx`: (`spot_id`, `changed_at`, `id`)。
+
+**`report`（通報）**
+
+| 列 | 型 | NULL | 既定 | 中身 |
+|---|---|---|---|---|
+| `id` | text | 不可 | ― | 主キー。UUID |
+| `target_type` | text | 不可 | ― | `catch`・`spot` |
+| `target_id` | text | 不可 | ― | 釣果か釣り場の ID。どちらも指すので外部キーは付けない（基本設計 §5.2。API で確かめる）。釣果が消されても行は残す |
+| `spot_id` | text | 不可 | ― | 釣り場の ID（釣果への通報は、その釣果の釣り場）。外部キー。FR-031 の釣り場ごとの一覧のための列 |
+| `reason` | text | 不可 | ― | `illegal`・`wrong_fee`・`danger`・`abuse`・`spam`・`other` |
+| `memo` | text | 可 | ― | メモ（200 文字まで。改行を含められる） |
+| `status` | text | 不可 | `'open'` | `open`・`resolved`・`dismissed`。本書の範囲では常に `open`（変えるのは FR-031） |
+| `reporter_id` | text | 可 | ― | 通報したメンバー（外部キー、`ON DELETE SET NULL`）。運営者への応答にだけ名前を入れる |
+| `created_at` | integer（ms） | 不可 | ― | |
+| `handled_at`・`handled_by` | | 可 | ― | FR-031 のための列。本書の範囲では常に空（`handled_by` は外部キー、`ON DELETE SET NULL`） |
+
+索引: `report_created_idx`: (`created_at`, `id`)。運営者の一覧（新しい順）。基本設計 §5.2 の `status`+`created_at` と `spot_id`+`created_at` は、使う API（FR-031 の API-035・API-060 の `status` の絞り込み）と同じ PR で足す（使わない索引の書き込みを増やさない。§10.2 P-F01）。
+
+- `rate_limit` は作らない（FR-040 は CR-005 で後に回した）。
+- マイグレーション: スキーマを変えたあと `pnpm db:generate --name features` で `migrations/0002_features.sql` を生成する（名前を付ける書き方は要確認 C-F09。付けられなければ生成された名前のまま）。生成した SQL に、上の列・NULL・既定・外部キー（`ON DELETE` を含む）・索引がすべてあることを、PR のレビューで確かめる。UT の前に `test/apply-migrations.ts` で毎回当たる（CX-5）。
+- 本番・ステージングへのマイグレーションの適用は、指示者が `d1 export` で書き出してから行う（HNS-032。基本設計 §7.3）。本書の PR はコードとマイグレーションのファイルだけを作り、当てるのは指示者。
+- 保存する個人情報は、基本設計 §5.3 の一覧（表示名・投稿内容・SNS の投稿の URL）の範囲。投稿者の位置は持たない（釣果の位置は釣り場の位置。FR-010・NFR-005）。
+
+### 2.3 確認の順番（⑤ 運営者・⑥ 本人）
+
+auth.md §3.2・§3.3 の ①〜④ のあとに、各ルートの中で次を行う（基本設計 §4.2）。
+
+| 確認 | どこで | だめなとき |
+|---|---|---|
+| ⑤ 運営者か | `/api/admin/*` の最初の `requireAdmin`（#20）。`isAdminEmail(env, member.email)` を毎回呼ぶ（DB に運営者の印を持たない） | 403 `forbidden`。D1 は読まない |
+| 非表示のものを見られるか | 各ルートで `canSeeHidden(env, member)`（#9）。運営者だけ true | 運営者以外には、非表示の釣果・釣り場・非表示の釣り場の釣果は、ないものとして扱う（一覧に出さない、1 件なら 404 `not_found`） |
+| ⑥ 本人の投稿か | API-023 の削除（§4.6.3） | 他人の投稿は 403 `forbidden`。運営者でも他人の投稿は消せない（基本設計 §6.4。非表示で対応する） |
+| ID の形 | パスの `:id`・クエリの `spotId`・本文の `spotId`・`targetId` を `isUuid` で確かめる | パスの ID は 404 `not_found`、本文の ID は 400 `invalid_input`（D1 を読まない） |
+
+- `/api/admin/*` の下の知らないパスは、運営者には 404、運営者以外には 403（`requireAdmin` が先に効くため。運営者の API があることは、運営者以外に区別して見せない）。
+- 運営者は、許可アドレス（`ALLOWED_EMAILS`）**と** 運営者のアドレス（`ADMIN_EMAILS`）の両方にある人（auth.md §4.2）。
+
+### 2.4 本文の大きさの上限（`worker/middleware/body-limit.ts`。auth.md §4.8 の「以後の機能」）
+
+auth.md §4.8 の共通の上限（1KB）を既定として残し、本文の大きい API だけ広げる。上限は「入力の規則（§4.2）のいちばん長い場合の UTF-8 のバイト数」に、JSON の書き方の違い（`\"`・`\n`・`\uXXXX` の書き方で、1 文字が最大 6 バイトになる）と項目の名前の分を足して決めた。
+
+| API | 上限 | 決め方 |
+|---|---|---|
+| API-021 `POST /api/catches` | **8KB（8,192 バイト）** | 本文 1,500 バイト + 種類 150 + 大きさ 150 = 1,800 バイトの文字が、すべて `\uXXXX` で書かれても約 3,600 バイト（3 バイトの文字 → 6 バイト）。ほかの項目と名前は 200 バイト未満。2 倍の余裕をとる |
+| API-033 `PATCH /api/spots/:id` | **16KB（16,384 バイト）** | 文字の項目の合計: メモ 300 + 内容 600 + 補足 150 × 2 + URL 500 × 2 + 備考 300 = 2,500 バイト。`\uXXXX` で書かれて約 5,000 バイト。URL は正規化の前の形で送られうるので、さらに余裕をとる |
+| API-050 `POST /api/reports` | **4KB（4,096 バイト）** | メモ 600 バイト、`\uXXXX` で約 1,200 バイト |
+| そのほか（API-031・API-023・API-062・API-063 と、auth.md の API） | 1KB（既定のまま） | API-031 は名前 150 バイト（`\uXXXX` で約 300）と数値 2 つ。API-023 は本文なし。API-062・063 は `{"hidden":true}` |
+
+- `maxBodyBytes(method, path)` は、メソッドと `c.req.path`（`/api` を含むパス）から上限を返す純粋な関数。`PATCH /api/spots/:id` は `^/api/spots/[^/]+$` で判定する（ID の形は見ない。形の違う ID はあとで 404）。
+- `limitBody` は、上の 4 つの上限ごとに Hono の `bodyLimit` を **モジュールを読んだときに 1 回だけ** 作り、要求ごとに選んで呼ぶ（要求ごとに作らない）。超えたときは今と同じ 413 `invalid_input`。
+- 位置（§3.3 の 4 の `checkWriteOrigin` のすぐあと）と、`Content-Length` の扱い（auth.md §4.8 の注）は変えない。auth.md の UT-AU-060 はそのまま通る（既定の 1KB の API で確かめているため）。
+
+### 2.5 そのほかの共通の決めごと
+
+- **D1 のエラー**: 新しいルートでは `try/catch` を書かず、`app.onError` の `handleUnexpectedError`（auth.md §2.1 #15）に任せる。応答は 500 `internal`、ログは決まった文 `"unexpected error"` だけ（例外の本文には SQL の値＝投稿の中身が入りうるため。HNS-043 (6)）。`me.ts` のようにルートごとにログの文を変えないのは、受け止める分岐を増やさず、ログに出すものを 1 か所で決めるため（§10.2 P-F08）。
+- **まとまりで保存する**: 2 つ以上の行を書く保存（API-031・API-033）は D1 の `batch`（1 つのトランザクションとして、全部が成功するか全部が失敗する。要確認 C-F05）で行う。
+- **「あれば保存」の 1 回の SQL**: 釣果の投稿と通報は、対象が「あって、非表示でない」ときだけ行を作る `INSERT ... SELECT ... WHERE ...` の 1 回の SQL で行う（読んでから書く 2 回にしない。間に非表示にされても、非表示の対象に行が増えない）。作った行数（`meta.changes`）が 0 なら 400 `invalid_input`。Drizzle の `insert().select()`（drizzle-orm 0.45.4 の型定義にあることを 2026-12-28 に別の作業ディレクトリの `node_modules` で確かめた）か、値を分けて渡す `sql` の書き方で書く（SQL を文字でつながない。基本設計 §7.2）。
+- **応答に入れないもの**: メールアドレス、利用者の ID（`user_id`・`created_by`・`changed_by`・`reporter_id` などの値）。名前は表示名だけを入れる（FR-004）。自分の投稿かは、サーバーで比べた結果の `isMine` だけを返す。
+
+### 2.6 無料枠の見積り（基本設計 §7.5 の見直し）
+
+前提は基本設計 §7.5 と同じ（メンバー 3 名、1 人 1 日 100 回の操作、アプリを開く 30 回、釣り場 300 件）。FR-040（回数の制限）は後に回したので、`rate_limit` の書き込みと読み込みはなくなる。
+
+**D1 の書き込み行数（上限 10 万行/日）**。索引の更新も 1 行と数える。
+
+| 操作 | 1 回あたり | 内訳 | 通常（1 人 1 日の回数 → 行） | 多め（基本設計の回数の上限の回数 → 行。今は制限なし） |
+|---|---|---|---|---|
+| 釣果の投稿（API-021） | 4 | 本体 1 + 索引 3 | 5 回 → 20 | 30 回 → 120 |
+| 釣果の削除（API-023） | 4 | 本体 1 + 索引 3 | 1 回 → 4 | 30 回 → 120 |
+| 釣り場の登録（API-031） | 3 | 本体 1 + 履歴 1 + 履歴の索引 1 | 1 回 → 3 | 10 回 → 30 |
+| 釣り場の情報の更新（API-033。12 項目すべて変えた場合） | 25 | 本体 1 + 履歴 12 × 2 | 5 回 → 125 | 30 回 → 750 |
+| 通報（API-050） | 2 | 本体 1 + 索引 1 | 1 回 → 2 | 20 回 → 40 |
+| 非表示・解除（API-062・063。運営者だけ） | 1 | 本体 1（`hidden_at` は索引にない） | 0 回 | 10 回 → 10 |
+| ログインとセッションの延長（auth.md） | 10 | | 1 回 → 10 | 1 回 → 10 |
+| 1 人の合計 | | | 164 | 1,080 |
+| 3 名の合計 | | | **492 行/日（0.5%）** | **3,240 行/日（3.2%）** |
+| 安全側（通常の 10 倍） | | | 4,920 行/日（4.9%） | ― |
+
+- 回数の制限がないので、「多め」の列は上限ではない。画面の不具合（同じ要求を繰り返し送るなど）で増えることはありうる。3 名の限定公開で、使用量の監視（ADR-0008）で気づける範囲として受け入れる（CR-005 の判断）。画面は、保存のボタンを押したら終わるまで押せなくする（二重送信を作らない。§4.7.2）。
+
+**D1 の読み取り行数（上限 500 万行/日）**。認証の 2 行（auth.md）を含む。結合した表の行も 1 行と数える。
+
+| 操作（3 名の 1 日の合計） | 回数 | 1 回あたり | 行数 |
+|---|---|---|---|
+| タイムライン（釣果 21 + 釣り場 21 + 利用者 21 + 認証 2） | 120 | 65 | 7,800 |
+| 地図（釣り場 300 + 認証 2） | 60 | 302 | 18,120 |
+| 釣り場の詳細（詳細 1 + 利用者 3 + 認証 2 = 6、釣果 65、変更履歴（51 + 利用者 51 + 釣り場 1 + 認証 2）= 105） | 90 | 176 | 15,840 |
+| 書き込み（いちばん多い API-033: 今の行 1 + 条件の確かめ 13 + 認証 2） | 30 | 16 | 480 |
+| `/api/me`（認証 2） | 90 | 2 | 180 |
+| 運営者の一覧（通報 21 + 釣果 21 + 釣り場 21 + 利用者 21 + 認証 2） | 5 | 86 | 430 |
+| 合計 | | | 42,850 ≒ **4.3 万行/日（0.86%）** |
+| 安全側（10 倍） | | | 43 万行/日（**8.6%**） |
+
+- 非表示の釣果が多いと、タイムラインは飛ばした行の分も読む。限定公開では非表示は少ない見込み。
+
+**Workers のリクエスト（上限 10 万/日）**: 基本設計 §7.5 の 1,500/日（1.5%）と同じ（地図のタイルは OpenFreeMap に直接行き、Worker を通らない）。釣り場の詳細は API を 3 本呼ぶが、1 人 100 回の操作の見積りの内側。
+
+**D1 の容量（上限 500MB）**: 基本設計 §7.5 の通常（1 年で約 112MB・22.5%）と同じ。変更履歴の行数の上限（U-12 = 250 行/人/日）は FR-040 の仕組み（`rate_limit`）で数えるので、FR-040 と一緒に後に回る（§10.2 P-F02）。それまでの間、3 名が基本設計の回数の上限まで毎日使っても、変更履歴は 1 日 2,910 行 × 0.5KB ≒ 1.5MB で、1 か月で約 45MB（9%）。
+
+**1 リクエストあたりの制限**:
+
+| 項目 | 上限 | 本書の見積り | 割合 |
+|---|---|---|---|
+| CPU 時間 | 10ms | いちばん重いのは API-030（釣り場 300 件の JSON、約 30KB）と API-033（URL の読み取り 2 回、`Intl.Segmenter` で 600 文字ほど、比べる 12 項目）。どちらも数十〜数百マイクロ秒の処理の見込み。正規表現は文字の種類を見るだけのもの（戻りの多い書き方をしない）。**実測は、最初のステージングへのデプロイのあと**（FND-008。auth.md §9 の注と同じ日程） | ― |
+| D1 への問い合わせ | 設計の上限 30 回（基本設計 §4.2） | いちばん多い API-033 で、認証 2 + 今の行 1 + batch の中の 13（履歴 12 + 更新 1）+ 404・409 の区別の読み直し 1 = 17 回 | 57% |
+| 本文の大きさ | §2.4 | ― | ― |
+
+## 3. 処理フロー
+
+### 3.1 釣り場の登録（SCR-05 → SCR-08 → API-031）
+
+```mermaid
+sequenceDiagram
+  actor U as メンバー
+  participant M as 地図（SCR-05）
+  participant N as 登録（SCR-08）
+  participant A as API-031
+  participant D as D1
+  U->>M: 地図を長押し（パソコンはクリック）
+  M-->>U: 「この場所に釣り場を登録しますか？」と緯度・経度
+  U->>M: 「ここに登録する」
+  M->>N: /spots/new?lat=10.3157&lng=123.8854
+  U->>N: 名前を入力して「登録する」
+  N->>N: validateCreateSpot（shared）。だめなら理由を出して送らない
+  N->>A: POST /api/spots {name, lat, lng}
+  A->>A: ①〜④（auth.md §3.2）、本文の大きさ（1KB）、validateCreateSpot（同じ規則）
+  A->>D: batch: INSERT spot（料金・釣りの可否は unknown）、INSERT spot_change（field = created）
+  A-->>N: 201 {status:"ok", id}
+  N->>N: /spots/:id に移る（replace）
+```
+
+- 緯度・経度は、地図で選んだ値を小数 6 桁に丸めて URL に入れる（画面）。サーバーも、受け取った値を同じ規則で確かめてから丸める（§4.2.2）。
+- 同じ場所・同じ名前の釣り場があっても止めない（要件にない。取り込み（FR-027）の「近い釣り場」の判定は後の PR）。
+
+### 3.2 釣り場の情報の更新と変更履歴（SCR-09 → API-033）
+
+```mermaid
+sequenceDiagram
+  actor U as メンバー
+  participant E as 編集（SCR-09）
+  participant A as API-033
+  participant D as D1
+  E->>A: GET /api/spots/:id（API-032）
+  A-->>E: 今の値と version（= updated_at）
+  U->>E: 値・情報源・確認日・備考を入力して「保存する」
+  E->>E: validateUpdateSpot（shared）。だめなら項目ごとに理由
+  E->>A: PATCH /api/spots/:id {version, fee, fishing, note}
+  A->>A: ①〜④、本文の大きさ（16KB）、validateUpdateSpot
+  A->>D: SELECT spot（表示中のもの。運営者は非表示も）
+  alt ない（運営者以外には非表示も）
+    A-->>E: 404 not_found
+  else 変わった項目が 0
+    A-->>E: 200 {changed:0, version}（書き込まない）
+  else 変わった項目がある
+    A->>D: batch: INSERT spot_change × 変わった項目（条件: updated_at = version）、UPDATE spot（同じ条件）
+    alt UPDATE が 0 行（ほかの人が先に保存した）
+      A-->>E: 409 conflict（履歴の行も 0 行）
+    else
+      A-->>E: 200 {changed:n, version:新しい updated_at}
+    end
+  end
+  E->>E: /spots/:id に移る
+```
+
+- **同時の編集**: batch の中は 1 つのトランザクションで、ほかの要求が間に入らない（要確認 C-F05）。履歴の `INSERT` と `spot` の `UPDATE` は、どちらも「`id = :id AND updated_at = :version AND hidden_at IS NULL`（運営者は `hidden_at` の条件なし）」が成り立つときだけ行を作る・変える（履歴は `INSERT ... SELECT ... FROM spot WHERE ...`）。**履歴の `INSERT` を先に、`UPDATE` を最後に** 並べる（`UPDATE` で `updated_at` が変わると、そのあとの条件が成り立たなくなるため）。`UPDATE` の行数が 0 なら、履歴も 0 行で、409 を返す。
+- 新しい `updated_at` は `max(今の時刻, version + 1)`（同じミリ秒に 2 回保存しても、必ず増える）。
+- 1 回目の読み込み（SELECT）のあとで非表示にされた場合も、条件の `hidden_at IS NULL` で書き込まれず、409 になる。画面は 409 で「読み込み直す」を出し、読み直すと 404 になる。
+- **変わった項目の決め方**（`diffSpotInfo`）: 確かめたあとの新しい値（空は NULL、文字は `trim` 後、URL は正規化した形）と、今の行の値を、項目ごとに `===` で比べる。順番は `SPOT_CHANGE_FIELDS` の順（料金の 6 項目 → 釣りの可否の 6 項目）。`fee_updated_by` は料金の 6 項目のどれかが変わったときだけ、`fishing_updated_by` は釣りの可否の 6 項目のどれかが変わったときだけ、自分にする。
+- 値を「未確認」に戻すと、その組のメモ・情報源・補足・URL・確認日も空になり、それぞれ履歴の行になる（変わった項目ごとに 1 行。FR-024）。
+- 変更の備考は、変わった項目の行すべての `note` に入れる。変わった項目が 0 のときは保存しない。
+
+### 3.3 釣果の投稿とタイムライン（SCR-06 → API-021、SCR-04 → API-020）
+
+1. SCR-06 を開くと、API-030 で釣り場の一覧を読み、名前の順の選択肢にする（`?spotId=` があれば、その釣り場を選んだ状態にする。一覧になければ選ばない）。釣った日の初めの値は、フィリピン時間の今日（`manilaToday`）。
+2. 「投稿する」→ `validateCreateCatch`（shared）→ `POST /api/catches`。サーバーは同じ規則で確かめ、釣り場が「あって、非表示でない」ときだけ行を作る（§2.5 の 1 回の SQL）。
+3. 201 なら `/` に移る（`replace`）。タイムラインは開くたびに 1 ページ目から読むので、投稿がすぐ一番上に出る（FR-010 の受入基準）。
+4. SCR-04 は `GET /api/catches` で 20 件を読む。`nextCursor` があれば、一覧の下に「もっと見る」を出し、画面の下に来たら自動で読む（`IntersectionObserver`）。読み終えた続きは下に足す（FR-013）。
+
+### 3.4 自分の投稿の削除（SCR-04・SCR-07 → API-023）
+
+1. 自分の投稿（`isMine: true`）にだけ「削除」を出す。押すと `confirmAction`（「この投稿を削除しますか？元に戻せません。」）。キャンセルなら何もしない。
+2. `DELETE /api/catches/:id`（本文なし、`Content-Type: application/json`。auth.md §4.1）。
+3. 200 なら一覧からその 1 件を除き、「削除しました」を出す。404 なら一覧から除き、「見つかりません」を出す（すでに消された・非表示にされた）。403 なら「この操作はできません」を出す（画面は自分の投稿にしかボタンを出さないので、通常は起きない）。
+4. サーバーは `DELETE FROM catch_post WHERE id = :id AND user_id = :me`（運営者以外は `AND hidden_at IS NULL` と、釣り場が表示中であることも条件にする）。0 行なら、同じ見え方の条件で行を読み直し、なければ 404、あれば（他人の投稿）403。
+5. その釣果への通報の行は残す（基本設計 §5.2。運営者の一覧では「削除済み」）。
+
+### 3.5 通報と非表示（SCR-10 → API-050、SCR-14 → API-060・062・063）
+
+```mermaid
+sequenceDiagram
+  actor M as メンバー
+  actor O as 運営者
+  participant S as 画面
+  participant A as API
+  participant D as D1
+  M->>S: 他人の釣果・釣り場の「通報」
+  S-->>M: SCR-10（理由 6 つ、メモ）
+  M->>S: 理由を選んで「通報する」
+  S->>A: POST /api/reports {targetType, targetId, reason, memo}
+  A->>D: INSERT report SELECT ... WHERE 対象が表示中（1 回の SQL）
+  A-->>S: 201（対象がなければ 400）
+  O->>S: SCR-14 通報の一覧
+  S->>A: GET /api/admin/reports（⑤ 運営者だけ）
+  A-->>S: 通報（通報したメンバーの表示名、対象の中身と状態）
+  O->>S: 「非表示にする」
+  S->>A: PATCH /api/admin/catches/:id/visibility {hidden:true}
+  A->>D: UPDATE catch_post SET hidden_at, hidden_by
+  A-->>S: 200
+```
+
+- 通報の対象は、表示中の釣果（その釣り場も表示中）か、表示中の釣り場。自分の投稿への通報も止めない（要件にない）。同じ人が同じ対象を何度通報しても止めない（回数の制限は FR-040）。
+- 非表示にしても通報の状態（`status`）は変えない（FR-031）。
+
+## 4. 入出力仕様・バリデーション
+
+### 4.1 共通のきまり
+
+| 項目 | きまり |
+|---|---|
+| 成功の形 | `{ "status": "ok", ... }`。作ったときは 201、それ以外は 200 |
+| エラーの形 | `{ "status": "error", "code": "<code>" }`（基本設計 §4.2、auth.md §4.5） |
+| 日時 | 応答の日時は UNIX 時刻のミリ秒の数値（`createdAt` など）。画面はフィリピン時間で `YYYY-MM-DD HH:mm` の形で出す（`formatManilaDateTime`。基本設計 §3.3） |
+| ID | `crypto.randomUUID()` の小文字の UUID。`isUuid` は `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$` |
+| 続きの印（`cursor`） | `"<created_at の数値>_<id>"`（変更履歴は `changed_at`）。読み取りは `^(\d{1,15})_(UUID の形)$`。画面は中身を読まず、受け取った値をそのまま返す。形が違えば 400 `invalid_input` |
+| ページの大きさ | 釣果 20 件、変更履歴 50 件、通報 20 件。次のページがあるかを知るため 1 件多く読む（基本設計 §7.1）。`nextCursor` は最後のページで `null` |
+| 並び | 新しい順。同じ時刻は `id` の大きい順。続きは「(時刻, id) が、前のページの最後の (時刻, id) より小さい」もの（SQLite の行の値の比べ方 `(created_at, id) < (?, ?)`。索引が使われることを UT-FT-007 で確かめる。要確認 C-F06） |
+| 知らないクエリ・本文の項目 | 無視する |
+| 表示名 | 応答の名前（`authorName`・`updatedByName` など）は表示名。その人が退会して行がないとき（FR-006 の後）は `null`。画面は `null` を「退会したメンバー」と出す（U-02） |
+
+### 4.2 入力の規則（`shared/validation/`。画面とサーバーで同じもの）
+
+#### 4.2.1 自由入力の文字（`validateText`）
+
+基本設計 §4.3 の「見た目の文字数」と「UTF-8 のバイト数は文字数の上限の 3 倍まで」に、表示名（auth.md §4.3）と同じ考え方の「使えない文字」を足す（§10.2 P-F05）。
+
+| 確かめる順番 | 規則 | だめなとき（`reason`） |
+|---|---|---|
+| 1. 型 | `undefined`・`null` は「空」。文字列でなければ不可 | 必須なら `required`、任意なら空として通す。文字列でも空でもないもの（数値など）は `invalid_type` |
+| 2. 改行の正規化 | 複数行の項目だけ: `\r\n`・`\r` を `\n` にする | ― |
+| 3. 前後の空白 | `trim()`（全角の空白・前後の改行も取れる） | ― |
+| 4. 見た目が空 | 表示名と同じ: 空白（`\p{White_Space}`）と幅のない文字（`\p{Default_Ignorable_Code_Point}`）を除いて空なら「空」 | 必須なら `required`。任意なら空（`value: null`）として通す |
+| 5. 使えない文字 | 1 行の項目: 制御文字（`\p{Cc}`。改行・タブを含む）。複数行の項目: `\n` を除く制御文字（タブも不可）。どちらも、文字の向きを変える記号（U+202A〜202E、U+2066〜2069、U+200E・U+200F、U+061C）と、対になっていないサロゲート（`\p{Cs}`）は不可 | `invalid_char` |
+| 6. 文字数 | `countGraphemes(value) <= max`（改行も 1 文字） | `too_long` |
+| 7. バイト数 | `utf8ByteLength(value) <= max * 3` | `too_many_bytes` |
+
+- 戻り値: `{ ok: true, value: string | null } | { ok: false, reason: "required" | "invalid_type" | "invalid_char" | "too_long" | "too_many_bytes" }`。保存するのは 2・3 のあとの値（判定のために除いた文字は残す）。
+- 正規表現は、1 行用 `/[\p{Cc}\p{Cs}\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/u` と、複数行用 `/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\p{Cs}\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/u` の 2 つ。
+
+| 項目 | 必須 | 最大（文字） | 行 | 対応要件 |
+|---|---|---|---|---|
+| 釣り場の名前 | 必須 | 50 | 1 行 | FR-020 |
+| 料金のメモ | 任意（`paid` のときだけ） | 100 | 1 行 | FR-021 |
+| 釣りの可否の内容 | 任意（`conditional`・`banned` のときだけ） | 200 | 複数行 | FR-022 |
+| 情報源の補足 | 任意（値が `unknown` 以外のときだけ） | 50 | 1 行 | FR-023 |
+| 変更の備考 | 任意 | 100 | 1 行 | FR-024 |
+| 魚の種類・大きさ | 任意 | 50 | 1 行 | FR-010 |
+| 釣果の本文 | 任意 | 500 | 複数行 | FR-010 |
+| 通報のメモ | 任意 | 200 | 複数行 | FR-030 |
+
+#### 4.2.2 釣り場の登録（`validateCreateSpot`。API-031）
+
+要求: `{ "name": "Moalboal の桟橋", "lat": 9.9426, "lng": 123.3962 }`
+
+| 項目 | 規則 | だめなとき |
+|---|---|---|
+| 本文 | JSON のオブジェクト | 400 `invalid_input` |
+| `name` | §4.2.1（必須、50 文字、1 行） | 400 |
+| `lat` | JSON の数値で有限（`Number.isFinite`。文字の `"10.3"` は不可）、−90 以上 90 以下（丸める前の値で判定） | 400（理由 `invalid_lat`） |
+| `lng` | 同上で −180 以上 180 以下 | 400（理由 `invalid_lng`） |
+
+- `roundCoordinate(v)`: `Math.round(v * 1e6) / 1e6`。結果が `-0` なら `0` にする。
+- セブ島の外の位置も止めない（要件にない。地図はセブ島を中心に開くだけ）。
+
+#### 4.2.3 釣り場の情報の更新（`validateUpdateSpot`・`validateSpotInfo`。API-033）
+
+要求（`UpdateSpotRequest`）:
+
+```json
+{
+  "version": 1767000000000,
+  "fee": { "status": "paid", "note": "1 人 100 PHP", "source": "sign", "sourceNote": null, "sourceUrl": null, "checkedOn": "2026-12-28" },
+  "fishing": { "status": "banned", "note": "海洋保護区", "source": "sns", "sourceNote": "Facebook", "sourceUrl": "https://www.facebook.com/...", "checkedOn": "2026-12-20" },
+  "note": "現地の看板で確認"
+}
+```
+
+| 項目 | 規則 | だめなとき（項目ごとの理由） |
+|---|---|---|
+| `version` | 0 以上の整数（`Number.isSafeInteger`） | `invalid_version` |
+| `fee`・`fishing` | どちらも必須のオブジェクト（画面は 2 つの組を必ず両方送る。一部だけの更新はしない） | `required` |
+| `status` | 料金は `free`・`paid`・`unknown`、釣りの可否は `allowed`・`conditional`・`banned`・`unknown` | `invalid_value` |
+| `status = unknown` のとき | `note`・`source`・`sourceNote`・`sourceUrl`・`checkedOn` はすべて空（`null`・項目なし・空白だけの文字） | `not_allowed`（FR-023「未確認は情報源なしで保存できる」。値が残ったまま「未確認」にさせない） |
+| `note` | 料金は `paid` のときだけ、釣りの可否は `conditional`・`banned` のときだけ入れられる（§4.2.1）。それ以外で値があれば不可 | `not_allowed`、または §4.2.1 の理由 |
+| `source` | `status` が `unknown` 以外なら必須で、`sign`・`government`・`word_of_mouth`・`sns`・`other` のどれか | `required`・`invalid_value`（FR-023） |
+| `sourceNote` | 任意（§4.2.1） | §4.2.1 の理由 |
+| `sourceUrl` | `source = sns` なら必須で、`normalizeSnsUrl`（§4.3）を通ること。`sns` 以外で値があれば不可 | `required`・`invalid_url`・`not_allowed`（FR-023・Q-020） |
+| `checkedOn` | `status` が `unknown` 以外なら必須。`isIsoDate`（`YYYY-MM-DD` で、実在する日。年は 1900 以上）で、フィリピン時間の今日（サーバーの時刻）以前 | `required`・`invalid_date`・`future_date` |
+| `note`（変更の備考） | 任意（§4.2.1、100 文字、1 行） | §4.2.1 の理由 |
+
+- 戻り値: `{ ok: true, value: { version, fee, fishing, note } }`（空は `null`、URL は正規化した形）か、`{ ok: false, errors: { "fee.source": "required", ... } }`（項目の名前ごとの理由）。画面は理由を項目の下に出す。サーバーは理由を応答に入れず 400 `invalid_input` だけを返す（auth.md §4.3 と同じ）。
+- `today`（フィリピン時間の今日）は引数で受ける（UT で境目の日を作るため）。サーバーは `manilaToday(new Date())`、画面も同じ関数を使う（端末の時計がずれていると、画面とサーバーの判定が 1 日違うことがある。サーバーの判定が正しい）。
+- `manilaToday(now)`: `new Date(now.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)`（フィリピンは夏時間がないので、8 時間を足すだけでよい）。
+- `isIsoDate(value)`: 文字列で `^\d{4}-\d{2}-\d{2}$`、年が 1900 以上、`Date.UTC(年, 月 − 1, 日)` から作った日付が同じ年・月・日になる（2026-02-29 や 2026-13-01 は不可）。
+
+#### 4.2.4 釣果の投稿（`validateCreateCatch`。API-021）
+
+要求（`CreateCatchRequest`）:
+
+```json
+{ "spotId": "…UUID…", "caughtOn": "2026-12-28", "species": "アジ", "sizeText": "25cm", "count": 3, "body": "朝まずめに釣れた" }
+```
+
+| 項目 | 規則 | だめなとき |
+|---|---|---|
+| `spotId` | 必須。`isUuid`。さらにサーバーで「あって、非表示でない釣り場」（§2.5 の 1 回の SQL） | 400（理由 `required`・`invalid_value`。画面には「釣り場を選び直してください」） |
+| `caughtOn` | 必須。`isIsoDate` で、フィリピン時間の今日以前 | 400（`required`・`invalid_date`・`future_date`） |
+| `species`・`sizeText` | 任意（§4.2.1、50 文字、1 行） | 400 |
+| `count` | 任意（`null`・項目なしは空）。JSON の数値の整数（`Number.isInteger`）で 1〜999 | 400（`invalid_count`） |
+| `body` | 任意（§4.2.1、500 文字、複数行） | 400（FR-010「500 字超は投稿できず、理由が表示される」） |
+
+#### 4.2.5 通報（`validateCreateReport`。API-050）
+
+要求（`CreateReportRequest`）: `{ "targetType": "catch", "targetId": "…UUID…", "reason": "illegal", "memo": "保護区の中です" }`
+
+| 項目 | 規則 | だめなとき |
+|---|---|---|
+| `targetType` | `catch`・`spot` | 400 |
+| `targetId` | `isUuid`。サーバーで「あって、表示中」（釣果ならその釣り場も表示中） | 400（画面には「通報できませんでした（対象が見つかりません）」） |
+| `reason` | `illegal`（違法の疑い）・`wrong_fee`（料金の誤り）・`danger`（危険）・`abuse`（誹謗中傷）・`spam`（スパム）・`other`（その他） | 400 |
+| `memo` | 任意（§4.2.1、200 文字、複数行） | 400 |
+
+#### 4.2.6 非表示と解除（API-062・063）
+
+要求（`VisibilityRequest`）: `{ "hidden": true }`。`hidden` は真偽値だけ（`"true"`・`1` は不可）→ ほかは 400 `invalid_input`。
+
+### 4.3 SNS の投稿の URL（`normalizeSnsUrl`。基本設計 §4.4 のとおり）
+
+1. 文字列でなければ不可（`invalid_url`）。前後の空白を取る。
+2. `URL.canParse` で読めなければ不可。`new URL(value)` で読み直した `href` を以後の判定と保存に使う。
+3. `protocol === "https:"` でなければ不可（`http:`・`javascript:`・`data:` など）。
+4. `username`・`password`・`port` のどれかが空でなければ不可。
+5. `hostname` が `ALLOWED_SNS_HOSTS`（`facebook.com`、`www.facebook.com`、`m.facebook.com`、`web.facebook.com`、`fb.watch`、`instagram.com`、`www.instagram.com`、`tiktok.com`、`www.tiktok.com`、`m.tiktok.com`、`vt.tiktok.com`、`vm.tiktok.com`）のどれかと **完全に一致** しなければ不可（`evil-facebook.com`、`facebook.com.example`、末尾に点の `facebook.com.` は通らない）。
+6. `utf8ByteLength(href) > 500` なら不可。
+7. 戻り値は `{ ok: true, value: href } | { ok: false, reason: "invalid_url" }`。
+
+- 画面のリンク（SCR-07）は、保存した形の URL を `href` に入れ、`target="_blank"`・`rel="noopener noreferrer"` を付ける。**表示の前にも `normalizeSnsUrl` を通し**、通らない値（DB を直接変えたなど）はリンクにせず文字としてだけ出す（二重の守り。§10.2 P-F10）。
+- 変更履歴（SCR-07）では、URL も文字としてだけ出す（リンクにしない）。
+
+### 4.4 釣り場の API（`worker/routes/spots.ts`。PR-F3）
+
+#### API-030 `GET /api/spots`
+
+応答 200（`SpotListResponse`）:
+
+```json
+{ "status": "ok", "spots": [ { "id": "…", "name": "Moalboal の桟橋", "lat": 9.9426, "lng": 123.3962, "fishingStatus": "banned", "hidden": false } ] }
+```
+
+- 運営者以外: `hidden_at IS NULL` の釣り場だけ。`hidden` は常に `false`。運営者: すべての釣り場、`hidden` は `hidden_at` があるか。
+- 並びは決めない（画面が名前の順に並べる）。件数の上限は付けない（§2.6 の 300 件の見積り。増えたら使用量の監視で気づく）。
+- 料金・情報源などは入れない（地図と選択肢に要るものだけ）。
+
+#### API-031 `POST /api/spots`
+
+§4.2.2。応答 201 `{ "status": "ok", "id": "…" }`。保存: `spot`（`fee_status`・`fishing_status` = `unknown`、`created_by` = 自分、`created_at` = `updated_at` = 今）と `spot_change`（`field = created`、`new_value` = 名前、`changed_by` = 自分）を batch で。
+
+#### API-032 `GET /api/spots/:id`
+
+応答 200（`SpotDetailResponse`）:
+
+```json
+{
+  "status": "ok",
+  "spot": {
+    "id": "…", "name": "…", "lat": 10.3157, "lng": 123.8854,
+    "createdByName": "太郎", "createdAt": 1767000000000, "version": 1767000000000, "hidden": false,
+    "fee": { "status": "paid", "note": "…", "source": "sign", "sourceNote": null, "sourceUrl": null, "checkedOn": "2026-12-28", "updatedByName": "太郎" },
+    "fishing": { "status": "unknown", "note": null, "source": null, "sourceNote": null, "sourceUrl": null, "checkedOn": null, "updatedByName": null }
+  }
+}
+```
+
+- `:id` が UUID の形でない・ない・運営者以外で非表示 → 404 `not_found`。
+- 名前は `user` を左結合して表示名を入れる（`created_by`・`fee_updated_by`・`fishing_updated_by` の 3 つ）。
+- `version` は `updated_at`（§3.2）。
+- 画面の「入力したメンバー」: `status` が `unknown` なら出さない。`unknown` 以外で `updatedByName` が `null` なら「退会したメンバー」。
+
+#### API-033 `PATCH /api/spots/:id`
+
+§4.2.3・§3.2。応答 200（`UpdateSpotResponse`）: `{ "status": "ok", "changed": 4, "version": 1767000000123 }`。変わった項目が 0 のときは `changed: 0` と今の `version`。エラー: 400 `invalid_input`（規則）、404 `not_found`（ない・非表示）、409 `conflict`（ほかの人が先に保存した）。
+
+#### API-034 `GET /api/spots/:id/changes?cursor=`
+
+応答 200（`SpotChangesResponse`）:
+
+```json
+{ "status": "ok", "changes": [ { "id": "…", "field": "fee_status", "oldValue": "unknown", "newValue": "paid", "note": "看板で確認", "changedByName": "太郎", "changedAt": 1767000000000 } ], "nextCursor": null }
+```
+
+- 50 件ずつ、新しい順（`changed_at`・`id` の大きい順）。釣り場が 404 の条件（API-032 と同じ）なら 404。
+- 1 回の保存の行は同じ `changed_at` で、`id` は順番を持たない。画面は、同じ `changedAt` の行を `SPOT_CHANGE_FIELDS` の順に並べ直して出す（§10.2 P-F13）。
+
+### 4.5 エラーの `code`
+
+`shared/api.ts` の `ErrorCode` は **増やさない**（auth.md §4.5 の 7 つで足りる）。FR-040・FR-041 の `rate_limited`・`turnstile_failed` は、その PR で足す。
+
+| code | HTTP | 本書で起きる場面 |
+|---|---|---|
+| `unauthorized` | 401 | ① ②（ログインなし・許可から外した人）。全 API |
+| `onboarding_required` | 403 | ④（同意前）。全 API |
+| `forbidden` | 403 | ③ の `Origin` の違い、⑤ 運営者以外の `/api/admin/*`、⑥ 他人の釣果の削除 |
+| `invalid_input` | 400・413・415 | 入力の規則（§4.2）、対象の釣り場・釣果がない・非表示（本文の ID）、続きの印の形、本文の大きさ（§2.4）、`Content-Type` |
+| `not_found` | 404 | パスの ID の形が違う・ない・運営者以外で非表示、知らないパス |
+| `conflict` | 409 | API-033 の同時の編集 |
+| `internal` | 500 | D1 のエラーなど（`app.onError`） |
+
+### 4.6 釣果・通報・運営者の API
+
+#### 4.6.1 API-020 `GET /api/catches?cursor=&spotId=`（PR-F4）
+
+応答 200（`CatchListResponse`）:
+
+```json
+{
+  "status": "ok",
+  "catches": [
+    { "id": "…", "spot": { "id": "…", "name": "Moalboal の桟橋" }, "authorName": "太郎", "caughtOn": "2026-12-28",
+      "species": "アジ", "sizeText": "25cm", "count": 3, "body": "…", "createdAt": 1767000000000, "isMine": true, "hidden": false }
+  ],
+  "nextCursor": "1767000000000_…"
+}
+```
+
+- 20 件ずつ、`created_at`・`id` の大きい順。`catch_post` を `spot` と内部結合（釣り場の名前と、釣り場の非表示の判定）、`user` と左結合（表示名）。
+- 運営者以外: `catch_post.hidden_at IS NULL AND spot.hidden_at IS NULL` のものだけ。`hidden` は常に `false`。運営者: すべて、`hidden` は「釣果か釣り場のどちらかが非表示」。
+- `spotId` があるとき: 先に釣り場を API-032 と同じ条件で確かめ、なければ 404（形が違うときも 404）。あれば、その釣り場の釣果だけ（索引 `catch_post_spot_created_idx`）。
+- `isMine`: `catch_post.user_id = 自分の id`。`user_id` そのものは入れない。
+- 索引を使う問い合わせ: `spotId` なしは `catch_post_created_idx`、ありは `catch_post_spot_created_idx`（UT-FT-007 で `EXPLAIN QUERY PLAN` を確かめる）。
+
+#### 4.6.2 API-021 `POST /api/catches`（PR-F4）
+
+§4.2.4。応答 201 `{ "status": "ok", "id": "…" }`。保存: `INSERT INTO catch_post (...) SELECT :値..., FROM spot WHERE spot.id = :spotId AND spot.hidden_at IS NULL`（運営者でも非表示の釣り場には投稿できない。基本設計 §4.3「非表示でない釣り場」）。作った行が 0 なら 400。`created_at` = `updated_at` = 今。
+
+#### 4.6.3 API-023 `DELETE /api/catches/:id`（PR-F4）
+
+§3.4。応答 200 `{ "status": "ok" }`。エラー: 404（形が違う・ない・運営者以外には非表示）、403 `forbidden`（他人の投稿。運営者が他人の投稿を消そうとしたときも）。本文は読まない（本文があっても 1KB の上限の内側なら無視する）。
+
+#### 4.6.4 API-050 `POST /api/reports`（PR-F5）
+
+§4.2.5。応答 201 `{ "status": "ok" }`（通報の ID は返さない。画面で使わないため）。保存: 対象が釣果なら `INSERT INTO report (...) SELECT :id, 'catch', c.id, c.spot_id, ... FROM catch_post c JOIN spot s ON s.id = c.spot_id WHERE c.id = :targetId AND c.hidden_at IS NULL AND s.hidden_at IS NULL`、釣り場なら `FROM spot WHERE id = :targetId AND hidden_at IS NULL`。0 行なら 400。`status = open`、`reporter_id` = 自分。
+
+#### 4.6.5 API-060 `GET /api/admin/reports?cursor=`（PR-F5。運営者だけ）
+
+応答 200（`AdminReportsResponse`）:
+
+```json
+{
+  "status": "ok",
+  "reports": [
+    { "id": "…", "targetType": "catch", "targetId": "…", "targetState": "visible",
+      "spot": { "id": "…", "name": "…" },
+      "catch": { "caughtOn": "2026-12-28", "species": "アジ", "body": "…", "authorName": "次郎" },
+      "reason": "illegal", "memo": "…", "status": "open", "reporterName": "太郎", "createdAt": 1767000000000 }
+  ],
+  "nextCursor": null
+}
+```
+
+- 20 件ずつ、`created_at`・`id` の大きい順（索引 `report_created_idx`）。`status` での絞り込みは FR-031 の PR で足す（本書の範囲では、すべて `open`）。
+- `targetState`: 釣果への通報は、釣果の行がなければ `deleted`、釣果か釣り場が非表示なら `hidden`、ほかは `visible`。釣り場への通報は、非表示なら `hidden`、ほかは `visible`。
+- `catch` は釣果への通報で、行があるときだけ（ないときは `null`）。運営者が判断するために中身を入れる。
+- `reporterName`: 通報したメンバーの表示名（NFR-002 (4)。この API は運営者だけ）。
+
+#### 4.6.6 API-062 `PATCH /api/admin/catches/:id/visibility`・API-063 `PATCH /api/admin/spots/:id/visibility`（PR-F5。運営者だけ）
+
+§4.2.6。応答 200 `{ "status": "ok" }`。
+
+- `hidden: true`: `UPDATE ... SET hidden_at = 今, hidden_by = 自分 WHERE id = :id AND hidden_at IS NULL`。`hidden: false`: `SET hidden_at = NULL, hidden_by = NULL WHERE id = :id AND hidden_at IS NOT NULL`。
+- 行数が 0 なら、行があるかを読み直し、あれば 200（すでにその状態。同じ要求を 2 回送っても結果は同じ）、なければ 404。
+- `updated_at` は変えない（§2.2。編集中の `version` を無効にしない。非表示の判定は §3.2 の条件で別に効く）。
+- 釣り場を非表示にしても、その釣り場の釣果の `hidden_at` は変えない（表示の判定で、釣り場の非表示も見る。解除すれば元の状態に戻る）。
+
+### 4.7 画面
+
+#### 4.7.1 ルーティング（`src/App.tsx`）
+
+| パス | 画面 | 門番 | PR |
+|---|---|---|---|
+| `/` | SCR-04 タイムライン（`TimelinePage`。`HomePage` を置き換える） | `RequireAuth` + `RequireOnboarding` | F6 |
+| `/catches/new` | SCR-06 釣果の投稿（`?spotId=` で釣り場を選んだ状態） | 同上 | F6 |
+| `/map` | SCR-05 地図（`lazy(() => import("./pages/MapPage"))`、読み込み中は文言 `loading`） | 同上 | F7 |
+| `/spots/new` | SCR-08 釣り場の登録（`?lat=&lng=`） | 同上 | F8 |
+| `/spots/:id` | SCR-07 釣り場の詳細 | 同上 | F8 |
+| `/spots/:id/edit` | SCR-09 釣り場の情報の編集 | 同上 | F8 |
+| `/admin/reports` | SCR-14 通報の一覧 | 同上 + `RequireAdmin`（#56） | F9 |
+| `/terms`・`/privacy` | SCR-12・13（本文。#57・#58） | なし（公開。auth.md §4.6 のまま） | F10 |
+
+- 新しいルートは、門番の下の共通の枠（auth.md §2.1 #30 の `MemberLayout`）の子にし、`RequireOnboarding` をまとめて付ける（ルートごとに書かない）。
+- 画面の API のエラーは、どの画面も `useAuth().handleApiError(error)` に渡す（401 → `/login`、`onboarding_required` → `/welcome`。auth.md §4.6）。ほかのエラーは、画面ごとに §4.8 の文言で出す（400 → `errorInvalidInput` か項目の理由、404 → `errorNotFound` か各画面の文言、403 → `errorForbidden`、409 → `errorConflict`、そのほか・通信の失敗 → `errorUnknown`）。
+
+#### 4.7.2 画面ごとの表示と操作
+
+| 画面 | 表示 | 操作 |
+|---|---|---|
+| SCR-15 ヘッダー（F6 で変） | アプリ名、`<nav aria-label>` のメニュー: 「タイムライン」（`/`）・「地図」（`/map`）・「釣果を投稿」（`/catches/new`）、運営者（`/api/me` の `isAdmin`）には「通報の一覧」（`/admin/reports`）。「ログアウト」（auth.md §3.5 のまま） | メニューは `react-router` の `Link`（画面を読み直さない） |
+| SCR-04 タイムライン | 見出し、釣果の一覧（`CatchCard`）。0 件なら「まだ釣果がありません」と「釣果を投稿」へのリンク。下に `LoadMore` | `CatchCard`: 釣り場の名前（`/spots/:id` へのリンク）、投稿者の表示名（`null` は「退会したメンバー」）、釣った日、魚の種類・大きさ・数（空の項目は出さない）、本文（改行をそのまま出す。`white-space: pre-wrap`、文字としてだけ）、投稿の日時。自分の投稿には「削除」（§3.4）。F9 で、他人の投稿に「通報」、運営者に「非表示にする／表示に戻す」と「非表示」の印 |
+| `LoadMore` | `hasMore` のときだけ「もっと見る」のボタン。読み込み中は「読み込み中…」でボタンを押せない。失敗したら「読み込めませんでした。」とボタン | ボタン → 次のページ。`IntersectionObserver` があれば、ボタンが画面に入ったら自動で押す（読み込み中は押さない）。ないときはボタンだけ（UT では両方を通す） |
+| SCR-06 釣果の投稿 | 釣り場（選択肢。名前の順。「釣り場を選んでください」が初め）、釣った日（`<input type="date">`、初めの値は今日、`max` は今日）、魚の種類、大きさ、数（`<input type="number" min=1 max=999 step=1>`）、本文（`<textarea>`）、「投稿する」。釣り場が 0 件なら「釣り場がまだありません。地図から釣り場を登録してください。」と地図へのリンクだけ | 押したら `validateCreateCatch`。だめなら項目の下に理由（`aria-describedby` でつなぐ）、最初のだめな項目にフォーカス。送っている間はボタンを押せない。201 → `/`（`replace`）。400 → `errorInvalidInput`（釣り場が非表示にされた場合も含む）。入力欄の `maxLength` は使わない（auth.md §4.6 と同じ理由） |
+| SCR-05 地図 | 見出し、使い方の文（「ピンを押すと…長押し（パソコンはクリック）すると…」）、`MapCanvas`（高さは画面の 60% ほど）、凡例（4 色の丸と文字）、場所を選んだときの確認（「この場所に釣り場を登録しますか？」、緯度・経度、「ここに登録する」「キャンセル」）、地図が使えないとき「地図を表示できません。釣り場の一覧は下から開けます。」、釣り場の一覧（名前の順。名前と釣りの可否の文字。`/spots/:id` へのリンク。運営者には「非表示」の印） | ピン → `/spots/:id`。場所を選ぶ → 確認の表示（緯度・経度は 6 桁に丸めた値）→「ここに登録する」→ `/spots/new?lat=&lng=`。地図の出典は MapLibre が地図の右下に出す（`attributionControl` を小さく畳まない設定。要確認 C-F01） |
+| SCR-07 釣り場の詳細 | 名前、**注意書き（FR-025。いつも出す）**、料金と釣りの可否の `SpotInfoView`（値の文字。「未確認」もそのまま出す。メモ・内容、情報源と補足、確認日、入力したメンバー。情報源が SNS なら「SNS の情報」の印と「元の投稿を開く（新しいタブ）」のリンク）、「情報を編集」（`/spots/:id/edit`）、「この釣り場の釣果を投稿」（`/catches/new?spotId=`）、「この釣り場の釣果」（API-020 の `spotId`。`CatchCard`、`LoadMore`）、「変更履歴」（API-034。項目の名前・変更前 → 変更後（空は「（なし）」、値の一覧は文字に置き換え）・備考・変えたメンバー・日時。`LoadMore`）。F9 で「通報」と運営者の「非表示にする／表示に戻す」。運営者で非表示なら「非表示」の印 | 404 → 「釣り場が見つかりません」と地図へのリンク |
+| SCR-08 釣り場の登録 | 見出し、位置（緯度・経度の数字）、名前の入力、「登録する」。`lat`・`lng` がない・数値でない・範囲の外 → 「地図で位置を選んでから登録してください。」と地図へのリンクだけ（入力欄を出さない） | 押したら `validateCreateSpot`。201 → `/spots/:id`（`replace`）。送っている間は押せない |
+| SCR-09 釣り場の情報の編集 | 見出しと名前、料金の `fieldset`（`legend`「料金」）: 値のラジオ 3 つ、メモ（`paid` のときだけ押せる）、情報源の選択肢、補足、URL（情報源が SNS のときだけ出す。説明「Facebook・Instagram・TikTok の https:// で始まる URL」）、確認日（`max` は今日）。釣りの可否の `fieldset`: 同じ形で値は 4 つ、内容は `conditional`・`banned` のときだけ。変更の備考。「保存する」「キャンセル」 | 初めの値は API-032 の値。値を `unknown` にしたら、その組のほかの欄を空にして押せなくする。`unknown` 以外にしたら、確認日の初めの値を今日にする。情報源を SNS 以外にしたら URL を空にする。押したら `validateUpdateSpot`、だめなら項目ごとの理由。200 → `/spots/:id`（`replace`）。`changed: 0` でも同じ（「変更はありません」を出してから移る）。409 → `errorConflict` と「読み込み直す」（押すと API-032 を読み直し、入力を捨てる）。404 → 「釣り場が見つかりません」 |
+| SCR-10 通報（F9） | ボタンのすぐ下に開く囲み（`role="dialog"`、`aria-labelledby` で見出し「通報する」）。理由のラジオ 6 つ（必須）、メモ（任意）、「通報する」「キャンセル」 | 開いたら最初のラジオにフォーカス。キャンセル・Esc で閉じ、開いたボタンにフォーカスを戻す。送っている間は押せない。201 → 囲みを閉じ「通報しました。運営者が確認します。」を `role="status"` で出す。400 → 「通報できませんでした（対象が見つかりません）」 |
+| SCR-14 通報の一覧（F9） | 見出し、通報の一覧（新しい順）: 通報の日時、理由、メモ、通報したメンバー、対象の種類（釣果・釣り場）と状態（表示中・非表示・削除済み）、釣り場の名前（`/spots/:id` へのリンク）、釣果なら釣った日・種類・本文・投稿者。対象が削除済みでなければ「非表示にする／表示に戻す」。0 件なら「通報はありません」。`LoadMore` | 非表示の切り替え → API-062・063 → 200 なら、その行の状態を変える（同じ対象のほかの行も）。運営者でなければ（`RequireAdmin`）文言 `notFound` だけで API を呼ばない |
+| SCR-12・13（F10） | 見出し、制定日、§4.9 の各節の見出しと段落。ログイン画面に戻るリンク | なし。API を呼ばない |
+
+- 画面に出す利用者の入力（名前・本文・メモ・URL など）は、すべて React の文字の表示だけで出す（HTML として解釈しない。基本設計 §3.3・§7.2、#31 の lint）。
+- 保存のボタンは、送っている間は押せなくし、終わったら戻す（二重送信で行が 2 つにならないように。§2.6）。
+- `VisibilityToggle`（F9）: 運営者だけに出す。押したら確認なしで切り替える（元に戻せる操作のため）。送っている間は押せない。
+
+#### 4.7.3 HTTP ヘッダー（`public/_headers`。PR-F7）
+
+基本設計 §7.2 の案を、本書の範囲（Turnstile なし）で確定する。
+
+```
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://tiles.openfreemap.org; worker-src blob:; child-src blob:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(), camera=(), microphone=()
+```
+
+- `https://challenges.cloudflare.com`（Turnstile）は FR-041 の PR で足す。
+- OpenFreeMap が使うホスト（スタイル・タイル・文字・アイコン）が `tiles.openfreemap.org` だけかは要確認 C-F02。ほかにあれば、ここに足す。
+- `style-src 'self'`: MapLibre の CSS（`maplibre-gl/dist/maplibre-gl.css`）はビルドで自分のファイルになる。MapLibre が要素に直接付ける `style` の値（JavaScript からの設定）は CSP で止まらない。
+- `public/_headers` は、Cloudflare の静的ファイルの配信で付く（本番・ステージング）。開発サーバー（`vite dev`）で付くか、付いたときに開発用の埋め込みのスクリプト（React の更新の仕組み）と食い違わないかは要確認 C-F04。付いて開発が動かなくなるときは、ステージングで確かめる（§6.3 の注）。
+- API の応答のヘッダー（Hono）は本書では足さない（API は JSON だけを返し、`no-store` は auth.md の `noStore` で付く）。
+
+### 4.8 足す文言（`src/i18n/messages.ts`。PR-F2 でまとめて足す）
+
+`{max}` は `t(key, { max })` で置き換える（#30）。値の一覧の文言は `src/i18n/labels.ts`（#29）で鍵につなぐ。
+
+| まとまり | 鍵と文言 |
+|---|---|
+| メニュー | `navLabel`「メニュー」、`navTimeline`「タイムライン」、`navMap`「地図」、`navPostCatch`「釣果を投稿」、`navAdminReports`「通報の一覧」 |
+| 共通 | `loadMore`「もっと見る」、`loadFailed`「読み込めませんでした。」、`cancel`「キャンセル」、`reload`「読み込み直す」、`deletedMember`「退会したメンバー」、`hiddenBadge`「非表示」、`emptyValue`「（なし）」、`errorNotFound`「見つかりません。」、`errorForbidden`「この操作はできません。」、`errorConflict`「ほかのメンバーが先に更新しました。読み込み直してください。」 |
+| 入力の理由 | `fieldRequired`「入力してください。」、`fieldSelectRequired`「選んでください。」、`fieldInvalidChar`「改行や、文字の向きを変える記号などは使えません。」、`fieldInvalidCharMultiline`「タブや、文字の向きを変える記号などは使えません。」、`fieldTooLong`「{max} 文字までです。」、`fieldTooManyBytes`「長すぎます。絵文字などは 1 文字でも長く数えることがあります。」、`fieldNotAllowed`「この値のときは入力できません。」、`fieldInvalidDate`「日付を正しく入力してください。」、`fieldFutureDate`「今日より後の日付は選べません。」、`fieldInvalidUrl`「Facebook・Instagram・TikTok の https:// で始まる URL を入力してください。」、`fieldInvalidCount`「1〜999 の整数で入力してください。」 |
+| 料金 | `feeTitle`「料金」、`feeFree`「無料」、`feePaid`「有料」、`statusUnknown`「未確認」（料金と釣りの可否で共通）、`feeNoteLabel`「金額や支払い先のメモ」 |
+| 釣りの可否 | `fishingTitle`「釣りの可否」、`fishingAllowed`「釣り可」、`fishingConditional`「条件付き」、`fishingBanned`「禁止」、`fishingNoteLabel`「条件や禁止の内容」 |
+| 情報源 | `sourceLabel`「情報源」、`sourceSign`「看板」、`sourceGovernment`「自治体」、`sourceWordOfMouth`「人づて」、`sourceSns`「SNS の投稿」、`sourceOther`「その他」、`sourceNoteLabel`「情報源の補足」、`sourceUrlLabel`「元の投稿の URL」、`sourceUrlHelp`「Facebook・Instagram・TikTok の https:// で始まる URL」、`checkedOnLabel`「確認日」、`updatedByLabel`「入力したメンバー」、`snsBadge`「SNS の情報」、`snsLink`「元の投稿を開く（新しいタブ）」 |
+| 釣り場 | `spotDisclaimer`「利用者が登録した情報で、公式の情報ではありません。現地の規則を確認してください」（FR-025 の文のまま）、`spotNotFound`「釣り場が見つかりません。」、`spotEdit`「情報を編集」、`spotPostCatch`「この釣り場の釣果を投稿」、`spotCatchesTitle`「この釣り場の釣果」、`spotChangesTitle`「変更履歴」、`spotNoChanges`「変更履歴はありません」、`changeCreated`「登録」、`changeNoteLabel`「変更の備考」、変更履歴の項目の名前 12 個（`changeFeeStatus`「料金」、`changeFeeNote`「料金のメモ」、`changeFeeSource`「料金の情報源」、`changeFeeSourceNote`「料金の情報源の補足」、`changeFeeSourceUrl`「料金の元の投稿の URL」、`changeFeeCheckedOn`「料金の確認日」、釣りの可否の 6 つも同じ形）、`spotNewTitle`「釣り場の登録」、`spotNameLabel`「釣り場の名前」、`spotPositionLabel`「位置（緯度・経度）」、`spotNewNoPosition`「地図で位置を選んでから登録してください。」、`spotNewSubmit`「登録する」、`spotEditTitle`「釣り場の情報の編集」、`spotEditSubmit`「保存する」、`spotNoChangeSaved`「変更はありません。」 |
+| 地図 | `mapTitle`「地図」、`mapHelp`「ピンを押すと釣り場の詳細を開きます。地図を長押し（パソコンはクリック）すると、その場所に釣り場を登録できます。」、`mapUnavailable`「地図を表示できません。釣り場の一覧は下から開けます。」、`mapLegend`「凡例」、`mapPickTitle`「この場所に釣り場を登録しますか？」、`mapPickConfirm`「ここに登録する」、`spotListTitle`「釣り場の一覧」、`spotListEmpty`「まだ釣り場がありません。」、`backToMap`「地図に戻る」 |
+| 釣果 | `timelineTitle`「タイムライン」、`timelineEmpty`「まだ釣果がありません。」、`catchNewTitle`「釣果の投稿」、`catchSpotLabel`「釣り場」、`catchSpotPlaceholder`「釣り場を選んでください」、`catchNoSpots`「釣り場がまだありません。地図から釣り場を登録してください。」、`catchCaughtOnLabel`「釣った日」、`catchSpeciesLabel`「魚の種類」、`catchSizeLabel`「大きさ（例: 30cm、1.2kg）」、`catchCountLabel`「数」、`catchBodyLabel`「本文」、`catchSubmit`「投稿する」、`catchDelete`「削除」、`catchDeleteConfirm`「この投稿を削除しますか？元に戻せません。」、`catchDeleted`「削除しました。」、`catchPostedAt`「投稿」 |
+| 通報（F9 で使う） | `reportButton`「通報」、`reportTitle`「通報する」、`reportReasonLabel`「理由」、理由 6 つ（`reasonIllegal`「違法の疑い」、`reasonWrongFee`「料金の誤り」、`reasonDanger`「危険」、`reasonAbuse`「誹謗中傷」、`reasonSpam`「スパム」、`reasonOther`「その他」）、`reportMemoLabel`「メモ（任意）」、`reportSubmit`「通報する」、`reportDone`「通報しました。運営者が確認します。」、`reportTargetGone`「通報できませんでした（対象が見つかりません）。」 |
+| 運営者（F9 で使う） | `adminReportsTitle`「通報の一覧」、`adminReportsEmpty`「通報はありません。」、`adminTargetCatch`「釣果」、`adminTargetSpot`「釣り場」、`targetVisible`「表示中」、`targetHidden`「非表示」、`targetDeleted`「削除済み」、`adminHide`「非表示にする」、`adminUnhide`「表示に戻す」、`adminReporter`「通報したメンバー」、`adminReportedAt`「通報の日時」、`reportStatusOpen`「未対応」 |
+| 規約（F10） | `legalEnactedOn`「制定日」（本文は `src/i18n/legal.ts`） |
+
+- 文字の上限の説明（「50 文字まで」など）は、入力欄の説明に `fieldTooLong` と同じ書き方の `{max}` で出す（`fieldMaxHelp`「{max} 文字まで」を足す）。
+- 文言の鍵は、使う画面の PR より先に F2 で入る。使われない鍵があっても、辞書はただの値なのでカバレッジに影響しない。
+
+### 4.9 利用規約・プライバシーポリシーの文面の案（SCR-12・13。PR-F10。**指示者が確認する**）
+
+文面は `src/i18n/legal.ts` に、節ごとの見出しと段落で置く。下は案で、**指示者が確認・修正した文だけを入れる**（FR-042）。法令の専門家への確認は、一般公開を決めてから行う（Q-016・Q-021）ため、この文は「招待した 3 名の限定公開」の前提で書いた。リポジトリは公開なので、文に個人のメールアドレス・住所を書かない（HNS-043 (5)。CI の確認で止まる）。
+
+**利用規約（案）**
+
+1. この規約について — fisherman（以下「本サービス」）の使い方の決まりです。本サービスは、運営者が招待したメンバーだけが使えます。使い始めるときに、この規約とプライバシーポリシーに同意していただきます。
+2. 使える人 — 運営者が許可したメールアドレスの Google アカウントでログインした人だけが使えます。自分のアカウントを、ほかの人に使わせないでください。
+3. 投稿してよいもの・いけないもの — 釣果、釣り場の情報（料金・釣りをしてよいか・情報源・確認日など）、変更の備考、通報を投稿できます。自分で確かめたことを書いてください。次のものは投稿しないでください: ほかの人の個人情報、ほかの人の権利を侵す内容、禁漁の場所での釣りなど法令に反する行いをすすめる内容、悪口や嫌がらせ、宣伝。SNS の投稿の URL は、情報の根拠をたどるためにだけ登録してください。
+4. 情報の性質 — 本サービスの情報は、メンバーが登録したもので、公式の情報ではありません。釣りをする前に、現地の看板・自治体などの規則を必ず確かめてください。
+5. 運営者の対応 — 運営者は、この規約に反する投稿や通報された投稿を、非表示にできます。この規約に反した人のログインを止めることがあります。
+6. 責任 — 運営者は、本サービスを無料で提供しています。情報の正しさや、本サービスがいつも使えることは約束できません。本サービスの情報を使って生じた損害について、運営者は、運営者にわざと、または大きな不注意があった場合を除き、責任を負いません。
+7. 変更・停止 — 運営者は、本サービスの内容を変えたり、止めたりすることがあります。この規約を変えるときは、本サービスの中で知らせます。
+8. 準拠法 — この規約は日本の法律に従って解釈します。
+- 制定日: 2026-12-31
+
+**プライバシーポリシー（案。NFR-005 の記載項目を含む）**
+
+1. 取得する情報 — Google アカウントのメールアドレス、Google のアカウント ID（ログインの紐付けに使います）、表示名、投稿の内容（釣果、釣り場の情報、変更の備考、通報の内容）、SNS の投稿の URL（URL に投稿者のアカウント名が含まれることがあります）、ログインを保つための情報（セッション ID とその有効期限）。
+2. 取得・保存しない情報 — Google アカウントの名前（本名）とプロフィール画像、現在地、Google から受け取るログイン用のトークン。IP アドレスとブラウザの情報は保存しません。
+3. 使う目的 — ログインと、招待したメンバーであることの確認、投稿の表示、不適切な投稿への対応、不具合への対応。
+4. ほかの人への提供 — 法令に基づく場合を除き、メンバー以外の人に提供しません。
+5. 外部の事業者 — 本サービスは、次の海外の事業者のサービスを使い、データの保存や処理を任せています。Cloudflare, Inc.（米国。本サービスの配信とデータの保存）、Google LLC（米国。ログイン）。また、地図を表示するときに、ブラウザが地図の配信元の OpenFreeMap に直接つながります。このとき、IP アドレスなどの通信の情報が OpenFreeMap に送られます。
+6. Cookie — ログインを保つための Cookie だけを使います。広告や利用状況の分析のための Cookie は使いません。
+7. 保存する期間と削除 — 退会を申し出るまで保存します。退会や、データの削除を希望するときは、招待を受けたときの連絡の方法で、運営者に申し出てください。運営者は本人であることを確かめてから削除します。
+8. 安全のための対策 — 招待したメンバーだけが見られるようにし、通信は暗号化しています。
+9. 変更 — このポリシーを変えるときは、本サービスの中で知らせます。
+10. 問い合わせ — 運営者（招待した人）に、招待を受けたときの連絡の方法で問い合わせてください。
+- 制定日: 2026-12-31
+
+- 指示者に確かめたい点は §10.3 の J-2。
+
+## 5. エラー処理
+
+| 場面 | 応答・画面 | 保存 | ログ |
+|---|---|---|---|
+| ログインなし・許可から外した人・同意前・書き込みの元の違い・本文の大きさ | auth.md §5 のとおり（401・403・415・413） | しない | 出さない |
+| 入力の規則に合わない（§4.2） | 400 `invalid_input`。画面は項目ごとの理由（画面で先に確かめるので、通常はサーバーまで届かない） | しない | 出さない |
+| 続きの印の形が違う | 400 `invalid_input`。画面は `loadFailed` と「もっと見る」 | ― | 出さない |
+| 対象の釣り場・釣果がない・非表示（本文の ID。API-021・050） | 400 `invalid_input`。画面は「釣り場を選び直してください」「通報できませんでした」 | しない | 出さない |
+| パスの ID がない・形が違う・運営者以外で非表示 | 404 `not_found`。画面は「見つかりません」「釣り場が見つかりません」 | しない | 出さない |
+| 他人の釣果の削除 | 403 `forbidden` | しない | 出さない |
+| 運営者以外の `/api/admin/*` | 403 `forbidden`。画面は `RequireAdmin` で API を呼ばない | しない | 出さない |
+| 同時の編集（API-033） | 409 `conflict`。画面は `errorConflict` と「読み込み直す」 | しない（履歴も） | 出さない |
+| D1 のエラー（新しい API のすべて） | 500 `internal`（`app.onError`。§2.5） | しない（batch は全部が戻る） | 決まった文 `"unexpected error"` だけ（UT-FT-014） |
+| 画面: 通信の失敗・5xx | `errorUnknown`。一覧は `loadFailed` と「もっと見る」、保存の画面は入力を残したまま | ― | ― |
+| 地図: スタイルを読めない・WebGL が使えない | 「地図を表示できません。釣り場の一覧は下から開けます。」。釣り場の一覧とほかの画面は使える（ADR-0004） | ― | ― |
+| 地図: 読み込んだあとのタイル 1 枚の失敗 | 何もしない（MapLibre が続けて表示する。地図全体を「表示できません」にしない） | ― | ― |
+
+## 6. テスト観点（UT で確認する正常系・異常系・境界値）
+
+- Worker の UT は、auth.md §6 と同じく workerd の中で、本物のローカルの D1（マイグレーション済み）に対して行う。ログインは `signInOnboarded`（`member@example.com`・`admin@example.com`）、呼び出しは `apiRequest`。行は `test/feature-helpers.ts` で直接入れて数える。テストのアドレスは `@example.com` だけ（HNS-043 (5)）。
+- 「保存されない」「消えた」は、D1 の行を直接 `SELECT` して確かめる（応答だけで判定しない）。
+- 「フィリピン時間の今日」の境目は、`shared/` の UT で `manilaToday` と `today` の引数で確かめる（Worker の UT では時計を止めない。今日・明日は `manilaToday(new Date())` から作る）。
+- 期待値を検証しない UT は作らない（phase-implement スキル）。
+
+### 6.1 Worker の UT
+
+**共通・基盤（PR-F1・F3〜F5）**
+
+| ID | 対象 | 種別 | 内容 | 期待する結果 | 要件 ID |
+|---|---|---|---|---|---|
+| UT-FT-001 | `schema.ts` | 正常 | `getTableConfig` で `spot`・`catch_post`・`spot_change`・`report` の外部キー（`reference()` も呼ぶ）・`ON DELETE`・索引を読む（auth.md UT-AU-053 と同じ方法） | §2.2 の表と一致。`schema.ts` の遅れて呼ばれる関数のカバレッジも満たす | FR-010, FR-020, FR-024, FR-030 |
+| UT-FT-002 | `body-limit.ts` | 正常・境界 | `maxBodyBytes` の表: `POST /api/catches` → 8192、`PATCH /api/spots/<uuid>` → 16384、`PATCH /api/spots/x/y` → 1024、`POST /api/reports` → 4096、`POST /api/spots` → 1024、`GET /api/catches` → 1024、`PATCH /api/admin/spots/<uuid>/visibility` → 1024 | 左のとおり | NFR-002 |
+| UT-FT-003 | `body-limit.ts` | 境界 | `limitBody` だけを付けた小さなアプリで、`POST /api/catches` に 8,192 バイト／8,193 バイト、`POST /api/reports` に 4,096／4,097、`PATCH /api/spots/<uuid>` に 16,384／16,385、`POST /api/spots` に 1,024／1,025（それぞれ `Content-Length` あり・なしの 2 通り。auth.md UT-AU-060 と同じ分け方） | 上限ちょうどは通る、1 バイト多いと 413 `invalid_input` | NFR-002 |
+| UT-FT-004 | `ids.ts`・`cursor.ts`・`json-body.ts` | 正常・異常 | `isUuid`（大文字・ハイフンなし・36 文字でない値は false）、`decodeCursor`（`encodeCursor` の往復、`"x_y"`・`"123"`・16 桁の数・UUID でない後半・空文字 → `null`）、`readJsonObject`（読めない JSON・配列・`null`・数値 → `null`） | 左のとおり | NFR-002 |
+| UT-FT-005 | `viewer.ts`・`admin.ts` | 正常・異常 | `canSeeHidden`: 運営者／メンバー。`requireAdmin` だけを付けた小さなアプリ: 運営者は通る、メンバーは 403 `forbidden` で次に進まない | true／false、通る／403 | FR-032, NFR-002 |
+| UT-FT-006 | `spot-diff.ts` | 正常・境界 | 変わらない（0 件）、料金の 1 項目、料金を `unknown` に戻す（6 項目のうち値のあったものすべて）、両方の 12 項目、NULL と空の扱い（NULL → NULL は変わらない） | 変わった項目だけを `SPOT_CHANGE_FIELDS` の順で。`oldValue`・`newValue` は保存の形 | FR-024 |
+| UT-FT-007 | 問い合わせの計画 | 正常 | 各ルートの一覧の問い合わせ（ルートのファイルが、問い合わせを組み立てる関数を書き出し、Drizzle の `toSQL()` で SQL と値を取る）に `EXPLAIN QUERY PLAN` をかける。変更履歴は PR-F3、タイムライン・釣り場ごとの釣果は PR-F4、運営者の一覧は PR-F5 で足す | それぞれ `spot_change_spot_changed_idx`・`catch_post_created_idx`・`catch_post_spot_created_idx`・`report_created_idx` を使い、索引なしの表全体の読み（`SCAN catch_post` など）がない | NFR-001 |
+
+**全 API の確認（`worker/api-matrix.test.ts`。PR-F3 で作り、F4・F5 で `test/api-inventory.ts` に行を足す）**
+
+| ID | 対象 | 種別 | 内容 | 期待する結果 | 要件 ID |
+|---|---|---|---|---|---|
+| UT-FT-010 | API の一覧 | 正常 | `app.routes` から `ALL`（ミドルウェア）と `/api/auth/*` を除いたメソッドとパスの組を、`API_INVENTORY` と比べる（要確認 C-F07） | 完全に一致（一覧にない API を足すと、この UT が失敗する。足し忘れで 401 の確認から漏れないように） | NFR-002 |
+| UT-FT-011 | 全 API | 異常 | ログインなしで、一覧のすべての API を呼ぶ。書き込みは、`Origin` なし・違う `Origin`・`text/plain`・1KB を超える本文の 4 通りでも呼ぶ | すべて 401 `unauthorized`。4 つのテーブルの行数が変わらない | NFR-002 (1), FR-002 |
+| UT-FT-012 | 全 API | 異常 | ログインして同意前の状態で、一覧のうち API-010・011（同意前でも呼べる 2 本）を除くすべての API を呼ぶ | すべて 403 `onboarding_required`。行数が変わらない | FR-004 |
+| UT-FT-013 | 書き込みの API | 異常 | 同意済みのメンバーで、違う `Origin`（403）・`text/plain`（415）・API ごとの上限を 1 バイト超える本文（413） | 403 `forbidden`・415・413 `invalid_input`。行数が変わらない | NFR-002 |
+| UT-FT-014 | 全 API | 異常 | 運営者でログインし、`failingDb` で新しい 4 つのテーブルの SQL だけを失敗させて、一覧の新しい API を呼ぶ。`console.error` を見張る | 500 `internal`（`Cache-Control: no-store`）。ログは `"unexpected error"` の 1 回だけで、テストの名前・本文・メールアドレスを含まない | HNS-043 (6) |
+| UT-FT-015 | 運営者の API | 異常 | 同意済みのメンバー（運営者でない）で API-060・062・063 と `/api/admin/unknown` を呼ぶ | すべて 403 `forbidden`。D1 の行が変わらない | NFR-002 (3) |
+
+**釣り場の API（PR-F3）**
+
+| ID | 対象 | 種別 | 内容 | 期待する結果 | 要件 ID |
+|---|---|---|---|---|---|
+| UT-FT-020 | API-031 | 正常 | `{name: " 桟橋 ", lat: 10.31571234, lng: 123.88540009}` | 201 と `id`。`spot` に 1 行（名前は `trim` 後、`lat` 10.315712・`lng` 123.8854、料金・釣りの可否は `unknown`、情報源などは空、`created_by` は自分）。`spot_change` に `field = created`・`new_value` = 名前の 1 行 | FR-020 |
+| UT-FT-021 | API-031 | 異常 | 名前: 空・空白だけ・51 文字・151 バイト・改行入り・`\u202E` 入り。`lat`: `90.0000001`・`-90.0000001`・`"10.3"`・`null`・ない。`lng`: `180.0000001`。本文: 配列・読めない JSON | すべて 400 `invalid_input`。`spot`・`spot_change` の行が増えない | FR-020, NFR-002 |
+| UT-FT-022 | API-031 | 境界 | 名前 50 文字・150 バイト、`lat` 90／−90、`lng` 180／−180、`lat: -0.0000001` | 201。最後は `lat` が `0`（`-0` でない） | FR-020 |
+| UT-FT-023 | API-030 | 正常 | 表示中 2 件・非表示 1 件で、メンバー／運営者が呼ぶ | メンバーは 2 件（`hidden: false`）、運営者は 3 件（非表示の 1 件は `hidden: true`）。項目は `id`・`name`・`lat`・`lng`・`fishingStatus`・`hidden` だけ（`created_by` などがない） | FR-014, FR-022, FR-032 |
+| UT-FT-024 | API-032 | 正常 | 料金を入力した釣り場（入力したメンバーの表示名）と、登録したままの釣り場 | 応答が §4.4 の形。`updatedByName` は表示名、未確認の組は値がすべて `null`。メールアドレス・利用者の ID が応答のどこにもない | FR-021〜023 |
+| UT-FT-025 | API-032 | 異常 | ない ID、UUID の形でない ID（`abc`）、非表示の釣り場をメンバーが／運営者が | 404・404・404／200（`hidden: true`） | FR-032 |
+| UT-FT-026 | API-033 | 正常 | 未確認の釣り場の料金を `paid`・メモ・`sign`・確認日 今日 に、備考「看板で確認」 | 200 `changed: 4`、新しい `version`。`spot` が更新され `fee_updated_by` は自分、`fishing_updated_by` は空のまま。`spot_change` に 4 行（`fee_status` unknown → paid、`fee_note` NULL → メモ、`fee_source`、`fee_checked_on`）、`note` はどれも「看板で確認」、`changed_by` は自分 | FR-021, FR-023, FR-024 |
+| UT-FT-027 | API-033 | 正常 | 釣りの可否を `banned`・`sns`・URL `HTTPS://WWW.FACEBOOK.COM/groups/x` | 200。保存された URL は `https://www.facebook.com/groups/x`（正規化した形）。API-032 の `sourceUrl` も同じ | FR-023, FR-026, Q-020 |
+| UT-FT-028 | API-033 | 異常 | FR-023 の受入基準: `paid` で情報源なし／確認日なし、`sns` で URL なし、URL が `http://`・`javascript:alert(1)`・`https://evil-facebook.com/x`・`https://facebook.com./x`・ユーザー名つきの URL（`https://` と `facebook.com` の間に `名前@` を入れたもの）・`https://facebook.com:8443/x`・正規化で 501 バイト、`sign` で URL あり、`unknown` で情報源あり、`free` でメモあり、`allowed` で内容あり、確認日が明日（フィリピン時間）・`2026-02-30`・`2026-1-1`、備考 101 文字、`version` が文字、`fee` がない | すべて 400 `invalid_input`。`spot` の `updated_at` と `spot_change` の行数が変わらない | FR-021〜024, NFR-002 |
+| UT-FT-029 | API-033 | 境界 | URL がちょうど 500 バイト、確認日が今日、メモ 100 文字、内容 200 文字（改行入り）、補足 50 文字 | 200 | FR-021〜023 |
+| UT-FT-030 | API-033 | 正常 | 今と同じ値を送る | 200 `changed: 0`、`version` は今のまま。`spot` の `updated_at` と `spot_change` の行数が変わらない | FR-024 |
+| UT-FT-031 | API-033 | 正常 | FR-024 の受入基準: 料金を 2 回変える（unknown → free、free → paid） | `spot_change` の `fee_status` の行が 2 行（unknown → free、free → paid）。API-034 で 2 行とも見える | FR-024 |
+| UT-FT-032 | API-033 | 異常 | 古い `version` で送る（先に別の更新をしておく）、`version` を送ったあとに運営者が非表示にした、ない ID、メンバーが非表示の釣り場に送る | 409 `conflict`（履歴の行も 0 行）・409・404・404 | FR-024, FR-032 |
+| UT-FT-033 | API-033 | 正常 | 料金を `unknown` に戻す（前は `paid`・メモ・`sign`・確認日あり） | `spot` の料金の 5 つの列が空。`spot_change` に値のあった項目の数だけ行（`fee_status`・`fee_note`・`fee_source`・`fee_checked_on`） | FR-023, FR-024 |
+| UT-FT-034 | API-034 | 正常・境界 | 履歴 51 行（`created` 1 + 更新 50）の釣り場で 1 ページ目・2 ページ目 | 1 ページ目は新しい順に 50 行と `nextCursor`、2 ページ目は 1 行（`created`）と `null`。`changedByName` は表示名 | FR-024 |
+| UT-FT-035 | API-034 | 異常 | `cursor=abc`、ない釣り場、メンバーが非表示の釣り場 | 400・404・404 | FR-024, FR-032 |
+| UT-FT-036 | API-031・033 | 異常 | `failingDb` で batch の 2 つ目以降の SQL だけを失敗させる（API-031 は `spot_change` の `INSERT`、API-033 は `spot` の `UPDATE`）（C-F05） | 500 `internal`。API-031 は `spot` の行も増えない。API-033 は `spot_change` の行も増えない（全部が戻る） | FR-024, NFR-002 |
+
+**釣果の API（PR-F4）**
+
+| ID | 対象 | 種別 | 内容 | 期待する結果 | 要件 ID |
+|---|---|---|---|---|---|
+| UT-FT-040 | API-021 | 正常 | 全項目あり（本文に改行 `\r\n`）／必須だけ | 201 と `id`。`catch_post` に 1 行（本文の改行は `\n`、任意の項目は空、`user_id` は自分）。直後の API-020 の 1 件目がこの投稿（FR-010「すぐタイムラインに出る」） | FR-010 |
+| UT-FT-041 | API-021 | 異常 | FR-010 の受入基準: 釣り場なし・釣った日なし・本文 501 文字。加えて、本文 1,501 バイト、種類 51 文字、数 0・1000・1.5・`"3"`、釣った日が明日・`2026-02-29`、`spotId` が UUID の形でない | すべて 400 `invalid_input`。行が増えない | FR-010, NFR-002 |
+| UT-FT-042 | API-021 | 境界 | 本文 500 文字（改行入り）、数 1・999、釣った日が今日 | 201 | FR-010 |
+| UT-FT-043 | API-021 | 異常 | ない釣り場、非表示の釣り場（メンバーも運営者も） | 400。行が増えない | FR-010, FR-032 |
+| UT-FT-044 | API-020 | 正常・境界 | FR-013 の受入基準: 50 件の投稿（うち 3 件は同じ `created_at`）で 1〜3 ページ目 | 20 件・20 件・10 件。1・2 ページ目に `nextCursor`、3 ページ目は `null`。新しい順で、同じ時刻は `id` の大きい順。重なり・抜けがない | FR-013 |
+| UT-FT-045 | API-020 | 正常 | 応答の項目 | `spot`（id・名前）、`authorName`（表示名）、自分の投稿は `isMine: true`、他人は `false`。`user_id`・メールアドレスがない | FR-004, FR-013 |
+| UT-FT-046 | API-020 | 正常 | 非表示の釣果 1 件・非表示の釣り場の釣果 1 件・表示中 1 件で、メンバー／運営者が呼ぶ | メンバーは 1 件、運営者は 3 件（2 件は `hidden: true`）。FR-032 の受入基準（API に出ない） | FR-032 |
+| UT-FT-047 | API-020 | 正常・異常 | `spotId` で絞る（2 つの釣り場の釣果）、ない釣り場、UUID の形でない `spotId`、メンバーが非表示の釣り場、`cursor=1_x` | その釣り場の釣果だけ／404／404／404／400 | FR-013, FR-032 |
+| UT-FT-048 | API-023 | 正常 | 自分の投稿を消す | 200。行がない。その投稿への通報の行は残る | FR-011 |
+| UT-FT-049 | API-023 | 異常 | NFR-002 (2): 他人の投稿をメンバーが／運営者が消す | どちらも 403 `forbidden`。行が残る | FR-011, NFR-002 (2) |
+| UT-FT-050 | API-023 | 異常 | ない ID、UUID の形でない ID、自分の投稿で非表示のもの（メンバー）、`Content-Type` なし | 404・404・404・415。行が残る | FR-011, FR-032 |
+
+**通報・運営者の API（PR-F5）**
+
+| ID | 対象 | 種別 | 内容 | 期待する結果 | 要件 ID |
+|---|---|---|---|---|---|
+| UT-FT-060 | API-050 | 正常 | 釣果への通報（メモあり）、釣り場への通報（メモなし） | 201。`report` の行: `target_type`・`target_id`、`spot_id` は釣果の釣り場／その釣り場、`status = open`、`reporter_id` は自分、`handled_*` は空 | FR-030 |
+| UT-FT-061 | API-050 | 異常 | 理由が `foo`・ない、メモ 201 文字、`targetType: "user"`、`targetId` が UUID の形でない・ない、非表示の釣果、非表示の釣り場の釣果、非表示の釣り場、消された釣果 | すべて 400 `invalid_input`。行が増えない | FR-030, NFR-002 |
+| UT-FT-062 | API-060 | 正常 | FR-030 の受入基準: メンバーが通報したあと、運営者が一覧を読む（釣果への通報・釣り場への通報・消された釣果への通報・非表示の対象への通報） | 新しい順。`reporterName` は通報したメンバーの表示名、`targetState` は `visible`・`visible`・`deleted`・`hidden`、消された釣果の `catch` は `null` | FR-030, NFR-002 (4) |
+| UT-FT-063 | API-060 | 境界 | 通報 21 件 | 20 件と `nextCursor`、続きで 1 件と `null` | FR-030 |
+| UT-FT-064 | API-062 | 正常 | 釣果を非表示 → メンバーの API-020（全体・釣り場ごと）、API-023（本人）を確かめる → 解除 → もう一度 | 非表示の間は出ない（本人の削除も 404）。`hidden_at`・`hidden_by`（運営者）が入る。解除で空になり、また出る。同じ要求を 2 回送っても 200 | FR-032 |
+| UT-FT-065 | API-063 | 正常 | 釣り場を非表示 → メンバーの API-030・032・034・020（その釣り場の釣果がタイムラインからも消える）・021（その釣り場への投稿）・050 → 解除 | 非表示の間は出ない・404・400。釣果の `hidden_at` は変わらない。解除で元に戻る | FR-032 |
+| UT-FT-066 | API-062・063 | 異常 | `hidden: "true"`・`1`・ない、ない ID、UUID の形でない ID | 400・400・400・404・404 | FR-032, NFR-002 |
+
+### 6.2 画面・共通（`shared/`）の UT
+
+| ID | 対象 | 種別 | 内容 | 期待する結果 | 要件 ID |
+|---|---|---|---|---|---|
+| UT-FT-101 | `text-field.ts`・`text.ts` | 正常・異常・境界 | §4.2.1 の表のすべての行: `undefined`・`null`・数値、必須／任意、`\r\n`・`\r` の正規化、前後の改行と全角の空白、見た目が空の値（ZWJ だけ・U+200B だけ）、1 行の項目に `\n`・`\t`、複数行の項目に `\n`（可）・`\t`（不可）、向きを変える記号、対になっていないサロゲート、上限ちょうど・1 つ超え（文字数・バイト数） | `reason` が §4.2.1 の順番どおり。任意の空は `value: null`。保存の値は正規化・`trim` 後 | NFR-002 |
+| UT-FT-102 | `sns-url.ts` | 正常・異常・境界 | §4.3 の 12 のホストそれぞれ、`HTTPS://WWW.FACEBOOK.COM/x`（正規化）、日本語の入ったパス（`%` の形になる）、500 バイトちょうど・501 バイト、`http:`・`javascript:`・`data:`、`evil-facebook.com`・`facebook.com.example`・`facebook.com.`、ユーザー名つき・ポートつき、読めない文字列、数値 | 通るものは正規化した `href`、ほかは `invalid_url` | FR-023, FR-026 |
+| UT-FT-103 | `date.ts` | 正常・境界 | `manilaToday`: `2026-12-28T15:59:59.999Z` → `2026-12-28`、`2026-12-28T16:00:00.000Z` → `2026-12-29`。`isIsoDate`: `2028-02-29`（可）・`2026-02-29`・`2026-13-01`・`2026-1-01`・`" 2026-01-01"`・`1899-12-31`（不可）。`formatManilaDateTime` | 左のとおり。日時は `YYYY-MM-DD HH:mm`（フィリピン時間） | FR-010, FR-023 |
+| UT-FT-104 | `spot.ts` | 正常・異常・境界 | `roundCoordinate`（`-0`、6 桁の丸め）、`validateCreateSpot`、`validateSpotInfo`・`validateUpdateSpot` の §4.2.3 の表のすべての行（UT-FT-028 と同じ値を含む）と `today` の境目 | 戻り値の `errors` の項目の名前と理由が表のとおり | FR-020〜024 |
+| UT-FT-105 | `catch.ts` | 正常・異常・境界 | §4.2.4 の表のすべての行（UT-FT-041・042 と同じ値） | 同上 | FR-010 |
+| UT-FT-106 | `report.ts` | 正常・異常 | §4.2.5 の表のすべての行 | 同上 | FR-030 |
+| UT-FT-107 | `src/api.ts` | 正常・異常 | 新しい 12 の関数: メソッド・パス・クエリ（`cursor`・`spotId` を `URLSearchParams` で。空は付けない）・本文・`Content-Type`（`deleteCatch` も付く）を確かめる。4xx・5xx で `ApiError`（`status`・`code`） | 左のとおり。`fetchHealth` がない | ― |
+| UT-FT-108 | `i18n/index.ts`・`labels.ts` | 正常 | `t(key)` は今のまま、`t("fieldTooLong", { max: 50 })` → 「50 文字までです。」、置き換える値がない `{x}` は残す。`labels.ts` の対応がすべて辞書にある鍵 | 左のとおり | FR-043 |
+| UT-FT-110 | `usePagedList`・`LoadMore` | 正常・異常 | 1 ページ目、続き（下に足す）、最後（`hasMore: false`）、失敗（`loadFailed` とボタン）、401（`handleApiError` → `/login`）、`IntersectionObserver` がある（偽物で交差を起こす → 自動で読む。読み込み中は 2 回目を呼ばない）／ない（ボタンだけ）、`remove(id)` | 左のとおり | FR-013 |
+| UT-FT-111 | `TimelinePage`・`CatchCard` | 正常 | 20 件の表示（釣り場の名前のリンク、表示名、`authorName: null` は「退会したメンバー」、空の任意の項目は出ない、本文の改行、`<b>` などは文字のまま）、0 件の文言、「もっと見る」で 40 件 | 左のとおり。FR-001 の受入基準（ログインして同意したあと `/` でタイムラインが出る）を `App` の UT で確かめる | FR-001, FR-013 |
+| UT-FT-112 | `CatchCard`・`dialogs.ts` | 正常・異常 | 自分の投稿だけ「削除」、確認でキャンセル → API を呼ばない、OK → `deleteCatch` → 一覧から消え「削除しました。」、404 → 消えて「見つかりません。」、403 → 「この操作はできません。」、5xx → `errorUnknown`。`confirmAction` は `window.confirm` の戻り値を返す | 左のとおり | FR-011 |
+| UT-FT-113 | `CatchNewPage` | 正常・異常・境界 | 釣り場が名前の順、`?spotId=` で選ばれる（一覧にない ID は選ばない）、釣った日の初めは今日で `max` も今日、規則の理由が項目の下に出て最初の項目にフォーカス、送っている間は押せない、201 → `/`、400 → `errorInvalidInput`、釣り場 0 件の文言と地図へのリンク、API-030 の 401 → `/login` | 左のとおり | FR-010 |
+| UT-FT-114 | `Header` | 正常 | メンバー: 3 つのメニュー、「通報の一覧」がない。運営者: 「通報の一覧」がある。ログアウトの UT（auth.md）はそのまま通る | 左のとおり | FR-005, FR-032 |
+| UT-FT-115 | `App` | 正常 | 本書のルート（F6〜F9 の各 PR で足す）が、ログインなしで `/login`、同意前で `/welcome` に移り、同意済みで各画面になる。`/map` は `lazy` の読み込み中に `loading` を出してから地図の画面 | 左のとおり | FR-002, FR-004 |
+| UT-FT-120 | `spot-features.ts` | 正常 | `toFeatureCollection`（座標は `[lng, lat]` の順、`properties` は `id`・`fishingStatus` だけ）、`PIN_COLORS`（禁止 = 赤・条件付き = 黄・釣り可 = 青・未確認 = 灰）、`legendItems` が 4 つで文言の鍵つき、`circleColorExpression` が `match` の式で 4 つの値と既定の色、`spotIdFromFeatures`（ピンあり → ID、なし・`id` が文字でない → `null`） | 左のとおり | FR-014, FR-022 |
+| UT-FT-121 | `pointer.ts` | 正常・境界 | 長押し 499ms／500ms（偽物の時計）、10px 以内／11px 動いた、指を 2 本置いた（長押しにしない）、ピンの上のタップ → 釣り場、何もない所のタップ → 何もしない、マウスのクリック（ピンの上 → 釣り場、何もない所 → 場所）、タッチのあと 800ms 以内のクリックは無視、`dispose` で時計を止める | 左のとおり | FR-014, FR-020 |
+| UT-FT-122 | `MapPage` | 正常・異常 | `MapCanvas` を偽物にする（`vi.mock`。受け取った値を記録し、`onSelectSpot` などを呼べる）: 釣り場が GeoJSON で渡る、`onSelectSpot` → `/spots/:id`、`onPickLocation` → 確認の表示と 6 桁の緯度・経度 → 「ここに登録する」→ `/spots/new?lat=&lng=`、キャンセル、`onError` → 「地図を表示できません。」で一覧は残る、凡例の 4 つの文字、一覧が名前の順でリンクつき、運営者の「非表示」の印、API-030 の 401 → `/login`・5xx → `errorUnknown` | 左のとおり | FR-014, FR-020, FR-022 |
+| UT-FT-130 | `SpotInfoView` | 正常・異常 | FR-026: 情報源が SNS → 「SNS の情報」の印とリンク（`href` は保存した URL、`target="_blank"`、`rel="noopener noreferrer"`）。SNS 以外 → 印とリンクがなく、入力したメンバーと確認日。未確認 → 「未確認」だけ。`updatedByName: null`（未確認以外）→ 「退会したメンバー」。保存した URL が条件に合わない（`javascript:`）→ リンクにせず文字だけ | 左のとおり | FR-021〜023, FR-026 |
+| UT-FT-131 | `SpotDetailPage` | 正常・異常 | FR-025: 注意書きが、料金・釣りの可否の値によらず出る。釣果の一覧（`spotId` で呼ぶ）、変更履歴（値の一覧の文字への置き換え、空は「（なし）」、同じ日時の行が項目の順）、編集・投稿へのリンク、404 → 「釣り場が見つかりません。」、運営者で非表示 → 「非表示」の印 | 左のとおり | FR-021〜026 |
+| UT-FT-132 | `SpotNewPage` | 正常・異常 | `lat`・`lng` なし／`abc`／`91` → 文言と地図へのリンクだけ。正しい値 → 位置の表示、名前の規則の理由、201 → `/spots/:id`、送っている間は押せない | 左のとおり | FR-020 |
+| UT-FT-133 | `SpotEditPage` | 正常・異常 | 初めの値が API-032 の値、値を `unknown` にすると組のほかの欄が空で押せない、`unknown` 以外にすると確認日が今日、SNS のときだけ URL の欄、規則の理由が項目ごと（FR-023 の受入基準の 3 つ）、送る本文に `version`、200 → `/spots/:id`、`changed: 0` → 「変更はありません。」、409 → `errorConflict` と「読み込み直す」（押すと読み直す）、404 | 左のとおり | FR-021〜024 |
+| UT-FT-140 | `ReportDialog` | 正常・異常 | 理由が 6 つ（文言）、理由なしで送ると `fieldSelectRequired`、メモの規則、送っている間は押せない、201 → 閉じて「通報しました。」、400 → `reportTargetGone`、キャンセル・Esc で閉じて開いたボタンにフォーカスが戻る | 左のとおり | FR-030 |
+| UT-FT-141 | `CatchCard`・`SpotDetailPage`（F9 の変更） | 正常 | 「通報」は他人の投稿と釣り場に出て、自分の投稿には出ない。運営者にだけ `VisibilityToggle` | 左のとおり | FR-030, FR-032 |
+| UT-FT-142 | `VisibilityToggle` | 正常・異常 | 非表示にする → `setCatchVisibility(id, true)` → 「表示に戻す」に変わる、解除、5xx → `errorUnknown` で元のまま、送っている間は押せない | 左のとおり | FR-032 |
+| UT-FT-143 | `AdminReportsPage`・`RequireAdmin` | 正常・異常 | メンバー → `notFound` の文言で `fetchAdminReports` を呼ばない。運営者 → 一覧（理由・メモ・通報したメンバー・対象の状態の文字）、削除済みには切り替えがない、同じ対象の行の状態がそろって変わる、0 件の文言、「もっと見る」 | 左のとおり | FR-030, FR-032, NFR-002 |
+| UT-FT-150 | `LegalPages`・`legal.ts` | 正常 | `/terms`・`/privacy` で見出し・制定日・すべての節が出る。プライバシーポリシーに NFR-005 の項目（取得する情報、目的、Cloudflare・Google への委託、OpenFreeMap への送信、削除の申し出の方法）がある。文にメールアドレスの形の文字がない。API を呼ばない | 左のとおり | FR-042, NFR-005 |
+
+### 6.3 E2E
+
+ログインした状態の E2E（U-05）は、まだ CI で動かせない（Google のログインを自動で操作できないため。auth.md §6.3）。そこで本書の E2E は、**画面の API を Playwright の `page.route` で偽物の応答に置き換えて**、本物のブラウザで画面の動きを確かめる（アプリのコードにテスト用の抜け道は作らない。サーバーの確認は Worker の UT で済んでいる）。地図のスタイルとタイル（`https://tiles.openfreemap.org/**`）も、`e2e/fixtures/map-style.json`（背景だけの小さなスタイル）に置き換え、CI が外のサイトに頼らないようにする。
+
+| ID | PR | 内容 | 期待する結果 | 要件 ID |
+|---|---|---|---|---|
+| E2E-FT-01 | F7 | `/api/me` をメンバー、`/api/spots` を 1 件（地図の最初の中心の位置）にして `/map` を開く。地図の真ん中をクリック | 地図の `canvas` が見える。`/spots/<id>` に移る（ピンから詳細へ。CX-6 の代わりの確かめ方） | FR-014 |
+| E2E-FT-02 | F7 | 同じ状態で、真ん中から離れた所をクリック → 「ここに登録する」 | 確認の表示に緯度・経度、`/spots/new?lat=…&lng=…` に移る | FR-014, FR-020 |
+| E2E-FT-03 | F7 | スマホの大きさ（`Pixel 7`）で E2E-FT-01 をタップで行う | 同じ結果（NFR-007） | FR-014, NFR-007 |
+| E2E-FT-04 | F8 | `/api/spots/:id` を SNS の情報つきにして `/spots/<id>` を開き、「元の投稿を開く」を押す（行き先の Facebook の URL も `context.route` で小さなページに置き換える） | FR-026 の受入基準: 新しいタブが開き、その URL が保存した URL。リンクに `rel="noopener noreferrer"` | FR-026 |
+| E2E-FT-05 | F6 | `/api/catches` を 50 件（20・20・10 の 3 ページ）にして `/` を開き、下までスクロールする | FR-013 の受入基準: 最初は 20 件、下までスクロールすると 40 件、さらに 50 件 | FR-013 |
+| E2E-FT-06 | F10 | ログインなしで `/login` → 「利用規約」・「プライバシーポリシー」のリンク | FR-042 の受入基準: 2 つのページが開き、見出しが出る（API の偽物は使わない） | FR-042 |
+
+- 偽物の応答は `shared/api.ts` の型に合わせて作る（型が変われば E2E の型チェックで気づく）。
+- 地図の出典の表示（「© OpenMapTiles Data from OpenStreetMap」）は、本物のスタイルでしか出ないので、ステージングで指示者が目で確かめる（U-05 の確認項目に足す）。あわせて、CSP（`public/_headers`）が付いた状態で地図が出ること、最初の中心とズームがセブ島の全体を見せること（C-F04・C-F10）も確かめる。
+- Playwright の Chromium（画面を出さない動かし方）で WebGL が使えるかは要確認 C-F03。使えないときは、起動のオプション（`--use-gl=swiftshader` など）を `playwright.config.ts` で足す。それでも使えなければ、E2E-FT-01〜03 をステージングでの確認に回し、PM に報告する（カバレッジの例外ではない。CX-6 の代わりの確かめ方の場所が変わるだけ）。
+- ログインした状態の E2E（U-05、`phase-integration-test`）の確認項目に、次を入れる: FR-001（ログイン後にタイムライン）、FR-010（投稿がすぐタイムラインに出る）、FR-014（スマホで拡大・移動）、FR-020（登録した釣り場が地図に出て「未確認」と出る）、FR-032（非表示にした投稿がメンバーの画面に出ない）、上の出典と CSP。
+
+## 7. カバレッジを 100% にする方法
+
+- 対象: `worker/**/*.ts`（Worker の設定）と `src/**/*.{ts,tsx}`・`shared/**/*.ts`（画面の設定）。行・分岐・関数・文がすべて 100%（auth.md §7 と同じ）。
+- 対象外にするのは、基本設計 §8 で承認された種類だけ:
+  - CX-1: テストのファイル（`*.test.ts(x)`、`test/**`（`test/api-inventory.ts`・`test/feature-helpers.ts` を含む）、`e2e/**`（`e2e/fixtures/` を含む））
+  - CX-3: `eslint.config.js`、`playwright.config.ts`、`vitest.*.config.ts`
+  - CX-4: `migrations/meta/*.json`
+  - CX-5: `migrations/0002_features.sql`
+  - **CX-6: `src/map/MapCanvas.tsx` の 1 ファイルだけ**（`vitest.client.config.ts` の `exclude` に足す。#60）。条件（基本設計 §8）: ピンの色・GeoJSON への変換・押した場所の判定・長押しの判定は `spot-features.ts`・`pointer.ts` に出し、そちらは 100%。`MapCanvas.tsx` の中に `if` の判断を書かない（地図の出来事を受けて、判定の関数に渡し、結果の関数を呼ぶだけ）。代わりの確かめ方は E2E-FT-01〜03
+- **対象外にしない**: `src/pages/MapPage.tsx`（`MapCanvas` を偽物にして UT する）、`src/map/config.ts`・`spot-features.ts`・`pointer.ts`、`src/dialogs.ts`、`src/i18n/legal.ts`（値だけのファイルで、読み込むと全部の文が通る）。`istanbul ignore` は使わない。
+- 書き方の工夫（100% にできない分岐を作らない）:
+  - 判定はすべて引数で受ける小さな関数にする（`maxBodyBytes`、`diffSpotInfo`、`normalizeSnsUrl`、`manilaToday(now)`、`validate*(input, today)`、`spotIdFromFeatures`、`createMapPointer({ now, setTimer, clearTimer })`）。
+  - **`IntersectionObserver`**: jsdom にはないので、UT で `globalThis.IntersectionObserver` を偽物にする場合と、消した場合の両方を通す（UT-FT-110）。
+  - **`window.confirm`**: `src/dialogs.ts` に分け、画面の UT では `vi.mock` で偽物にする（UT-FT-112）。
+  - **`lazy` の地図の画面**: `App` の UT で `/map` を開き、`MapCanvas` は `vi.mock` で偽物にする（`maplibre-gl` を jsdom で読み込まない）。
+  - **D1 のエラー**: 新しいルートは `try/catch` を書かない（§2.5）ので、受け止めの分岐がない。`app.onError` の分岐は auth.md の UT-AU-059 で通っている。UT-FT-014 は全 API で 500 になることを確かめる。
+  - **404 と 403・409 の区別の読み直し**（API-023・033・062・063）: 「行がある／ない」の両方を UT で通す（UT-FT-032・049・050・064〜066）。
+  - **運営者とメンバーの分かれ道**（`canSeeHidden`）: API ごとに、メンバーと運営者の両方で呼ぶ UT を置く（UT-FT-023・025・046・047・064・065）。
+  - `worker/db/schema.ts` の遅れて呼ばれる関数（外部キーの `references(() => …)` と `(t) => [...]`）は、auth.md と同じく `getTableConfig` で通す（UT-FT-001）。
+- それでも 100% にできない箇所が出たら、implementer が `docs/test/coverage-exceptions.md` に起票し、指示者の許可が出るまで除外の設定を入れない（phase-implement スキル）。
+
+## 8. 新しく必要なパッケージ（入れない。実装の PR で、指示者の承認のあとに入れる）
+
+| パッケージ（npm の名前） | 入れる先 | 版 | 用途 | 費用・ライセンス |
+|---|---|---|---|---|
+| `maplibre-gl` | `apps/web` の `dependencies` | **入れる時点の最新の安定版を、固定の版（`^` なし）で入れる**（auth.md の `react-router` と同じ扱い）。本書の作成時はネットワークに接続していないため版を確かめていない（5 系以降の認識。要確認 C-F01） | 地図の描画（ADR-0004）。型定義も同じパッケージに入っている認識（`@types/…` は入れない。要確認 C-F01） | 0 円。OSS。ライセンスは BSD-3-Clause の認識（要確認 C-F01: 入れたあと `node_modules/maplibre-gl/package.json` の `license` と `LICENSE.txt`、依存するパッケージのライセンスを確かめ、PR の説明に書く） |
+
+- **指示者の承認が要る**（新しいパッケージのため。§10.3 の J-1）。承認が出るまで PR-F7 は始めない（PR-F7 以外は `maplibre-gl` なしで進められる）。
+- 入れないもの: React 用の地図の部品（`react-map-gl` など。部品を増やさず、`MapCanvas.tsx` で MapLibre を直接使う）、日付のライブラリ（`shared/date.ts` で足りる）、無限スクロールのライブラリ（`IntersectionObserver` で足りる）、Turnstile（FR-041）。
+- サービスではなく 0 円のライブラリなので、`service-research` スキルの対象外。OpenFreeMap（サービス）は ADR-0004 で調査済み。
+- 大きさ: `maplibre-gl` は大きい（圧縮して数百 KB の認識）ので、地図の画面を開いたときに初めて読み込む（`lazy`。NFR-001・基本設計 §3.2）。画面のファイルは静的ファイルで、Worker の大きさ（C-06）には入らない。PR-F7 のビルドで、最初の画面のファイルに `maplibre-gl` が入っていないことを確かめる（`pnpm build` の出力の、ファイルごとの大きさ）。
+
+## 9. 実装を小さな PR に分ける順番（1 PR = 1 タスク）
+
+12/29 のうちに実装を終えられるよう、`shared/` と型と文言を先に入れ（F1・F2）、そのあとは API と画面を並べて進める。画面の UT は `src/api.ts` を偽物にするので、API の PR のマージを待たずに作れる（実際につないで動かすのは、API の PR のマージのあと）。
+
+| 順 | PR（ブランチ名の案） | 対応する要件 ID | 作業範囲 | 完了条件 | 依存 |
+|---|---|---|---|---|---|
+| F1 | `feat/FR-020-features-schema` | FR-010, FR-020〜024, FR-030, FR-032, NFR-002 | §2.1 #1〜9・25。テーブル 4 つとマイグレーション、値の一覧、API の型、本文の大きさの上限（§2.4）、ID・続きの印・本文の読み取り・非表示を見られるか | UT-FT-001〜004・005 の `canSeeHidden`。外部キーの `ON DELETE` が効くこと（C-F08）。生成した SQL が §2.2 と一致（レビュー）。auth.md の UT がすべて通る。CI 成功、カバレッジ 100% | auth.md PR-6 |
+| F2 | `feat/FR-021-shared-rules` | FR-010, FR-020〜024, FR-030, FR-043, NFR-002 | §2.1 #10〜16・27〜31。入力の規則（`shared/validation/`）、日付、SNS の URL、画面の API の関数（12 本）、文言（§4.8）と値の文言、`t` の置き換え、lint の禁止。`fetchHealth` を消す | UT-FT-101〜108。CI 成功（lint の禁止が効く）、カバレッジ 100% | F1 |
+| F3 | `feat/FR-020-spots-api` | FR-014, FR-020〜026, FR-032, NFR-002 | §2.1 #17・18・23（`/spots`）・24・26。API-030〜034 | UT-FT-006・007（変更履歴）・010〜014（釣り場の API の行）・020〜036。CI 成功、カバレッジ 100% | F1, F2 |
+| F4 | `feat/FR-010-catches-api` | FR-010, FR-011, FR-013, FR-032, NFR-002 (2) | §2.1 #19・23（`/catches`）・24 に行を足す。API-020・021・023 | UT-FT-007（タイムライン・釣り場ごとの釣果）・010〜014（釣果の API の行）・040〜050。CI 成功、カバレッジ 100% | F1, F2（F3 と並べて進める） |
+| F5 | `feat/FR-030-reports-admin-api` | FR-030, FR-032, NFR-002 (3)(4) | §2.1 #20〜23（`/reports`・`/admin`）・24 に行を足す。API-050・060・062・063 と `requireAdmin` | UT-FT-005 の `requireAdmin`・007（運営者の一覧）・010〜015（通報・運営者の API の行）・060〜066。CI 成功、カバレッジ 100% | F1, F2（F3・F4 と並べて進める） |
+| F6 | `feat/FR-013-timeline-screens` | FR-001, FR-010, FR-011, FR-013 | §2.1 #32〜40（`/`・`/catches/new`）。SCR-04・06・15、`HomePage` を消す（auth.md §10.2 P-7 の宿題: 画面の API はすべて `request` を通し、401 で `/login`） | UT-FT-110〜115、E2E-FT-05。FR-001 の受入基準「ログイン後にタイムラインが表示される」を `App` の UT で（auth.md §9.1）。CI 成功、カバレッジ 100% | F2（実際に動かすのは F3・F4 のあと） |
+| F7 | `feat/FR-014-map-screen` | FR-014, FR-020, FR-022, NFR-001, NFR-002, NFR-005, NFR-007 | `maplibre-gl` を入れる（**指示者の承認のあと**）。§2.1 #40（`/map`）・41〜48・60。SCR-05、HTTP ヘッダー、地図の E2E | UT-FT-120〜122、E2E-FT-01〜03。最初の画面のファイルに `maplibre-gl` が入っていない（ビルドの出力）。ライセンスの確認を PR の説明に書く（C-F01）。CI 成功、カバレッジ 100%（CX-6 は `MapCanvas.tsx` だけ） | F2、J-1 の承認（実際に動かすのは F3 のあと） |
+| F8 | `feat/FR-021-spot-screens` | FR-020〜026 | §2.1 #40（`/spots/*`）・49〜52。SCR-07・08・09 | UT-FT-130〜133、E2E-FT-04。CI 成功、カバレッジ 100% | F2, F6（`CatchCard`・`usePagedList`・`LoadMore` を使う）。実際に動かすのは F3 のあと |
+| F9 | `feat/FR-030-report-screens` | FR-030, FR-032, NFR-002 | §2.1 #35（変）・40（`/admin/reports`）・53〜56・61。SCR-10・14、通報のボタンと非表示の切り替えを SCR-04・07 につなぐ。UT の報告書 | UT-FT-140〜143。`docs/test/ut-report-features.md` がある。CI 成功、カバレッジ 100% | F6, F8（実際に動かすのは F5 のあと） |
+| F10 | `feat/FR-042-legal-pages` | FR-042, NFR-005 | §2.1 #57〜59。SCR-12・13 の本文 | UT-FT-150、E2E-FT-06。**文面を指示者が確認した記録**（`communication.md` §1 の形）。CI 成功、カバレッジ 100% | なし（auth.md PR-5 のあとならいつでも）。文面は J-2 |
+
+**12/29 の進め方の案**（PM が割り当てる）:
+
+1. 朝: F1 → F2（F2 は F1 の型を使うので F1 のマージのあと。F1 は小さい）。並べて F10 の文面を指示者に確認してもらう（J-2）。J-1（`maplibre-gl`）の承認を頼む。
+2. 昼: F3・F4・F5（API）と F6（画面）を 4 つ並べて進める。
+3. 午後: F7（J-1 の承認のあと）・F8 を並べて進める。F9 は F6・F8 のマージのあと。
+4. 夕方: F9 のマージで、12/30 のステージングへのデプロイ（指示者の作業。マイグレーションの前の `d1 export`。HNS-032）に渡す。
+
+- **ぶつかりやすい所**: `worker/app.ts`（F3〜F5 がそれぞれ 1 行足す）、`test/api-inventory.ts`（F3 が作り、F4・F5 が行を足す）、`src/App.tsx`（F6〜F9 がルートを足す）。どれも隣り合う行を足すだけなので、あとからマージする PR が main を取り込んで直す（中身の判断は要らない）。`src/api.ts`・`src/i18n/messages.ts`・`shared/api.ts` は F1・F2 でまとめて入れるので、画面の PR どうしではぶつからない。
+- **マイグレーションは F1 の 1 つだけ**にする（並べて進める PR がそれぞれマイグレーションを作ると、番号がぶつかるため）。あとの PR でテーブルを変えたくなったら、PM に相談する。
+- どの PR も、本書と実装の差がないことをレビューで確かめる（phase-implement の出口条件）。要確認（§10.1）の結果で本書を直すときは、同じ PR に本書の改訂を入れる。
+- J-1 の承認が 12/29 に間に合わないとき: F7 を除いて進める。地図の画面（FR-014）がないと、釣り場の登録（地図で位置を指定する FR-020）もできないので、12/31 の公開に影響する。PM が指示者に影響を伝える。
+
+### 9.1 要件の追跡表（受入基準 → 確かめるテストと PR）
+
+| 要件 ID | 受入基準（要件定義書） | 確かめるテスト | PR |
+|---|---|---|---|
+| FR-001 | ログイン後にタイムラインが表示される（auth.md §9.1 で本書に引き継いだもの） | UT-FT-111・115、U-05 の E2E | F6 |
+| FR-010 | 必須項目が空・500 字超のときは投稿できず、理由が表示される。投稿はすぐタイムラインに出る | UT-FT-040〜043・105・113、U-05 の E2E | F2, F4, F6 |
+| FR-011 | 他人の投稿は削除できない（API でも 403） | UT-FT-048〜050・112 | F4, F6 |
+| FR-013 | 投稿が 50 件あるとき、最初の表示は 20 件で、下までスクロールすると次の 20 件が出る | UT-FT-044・110・111、E2E-FT-05 | F4, F6 |
+| FR-014 | スマホで地図を拡大・移動でき、ピンから釣り場の詳細を開ける。出典の表示がある | UT-FT-120〜122、E2E-FT-01〜03。拡大・移動と出典はステージング（§6.3 の注） | F7, U-05 |
+| FR-020 | 登録した釣り場が地図に出る。料金・釣りの可否は「未確認」と表示される | UT-FT-020〜023・104・130・132、U-05 の E2E | F3, F7, F8 |
+| FR-021 | 3 つの値から選べ、有料のときだけメモを入力できる | UT-FT-026・028・104・133 | F2, F3, F8 |
+| FR-022 | 4 つの値から選べる。「禁止」の釣り場は地図のピンの色で区別できる | UT-FT-028・104・120・122・133 | F2, F3, F7, F8 |
+| FR-023 | 未確認以外は情報源と確認日がないと保存できない。SNS は URL がないと保存できない。詳細で値の横に情報源と確認日が出る | UT-FT-026〜029・033・102・104・130・133 | F2, F3, F8 |
+| FR-024 | 項目を 2 回変更すると、履歴に 2 行（変更前・変更後つき）が出る | UT-FT-006・026・030・031・033・034・036・131 | F3, F8 |
+| FR-025 | すべての釣り場の詳細に注意書きが表示される | UT-FT-131 | F8 |
+| FR-026 | SNS の値の横に「SNS の情報」と元の投稿へのリンク。押すと新しいタブで開く（E2E） | UT-FT-027・130、E2E-FT-04 | F3, F8 |
+| FR-030 | 通報すると運営者が一覧で確認できる | UT-FT-060〜063・140・143 | F5, F9 |
+| FR-032 | 非表示にした投稿は、運営者以外の画面にも API にも出ない | UT-FT-023・025・046・064〜066・142・143、U-05 の E2E | F3〜F5, F9 |
+| FR-042 | ログイン画面からリンクで開ける。文面は指示者が確認する | UT-FT-150、E2E-FT-06、J-2 の記録 | F10 |
+| NFR-001 | タイムラインが 3 秒以内（LCP）。CPU 10ms | UT-FT-007、地図の `lazy`（F7 のビルドの確認）。LCP と CPU はステージング（FND-008・U-05） | F3〜F5, F7 |
+| NFR-002 | (1) ログインなしで全 API が 401 (2) 他人の釣果の削除が 403 (3) 運営者の API が 403 (4) 運営者以外への応答に通報者の名前がない。入力はサーバーで検証 | (1) UT-FT-010・011 (2) UT-FT-049 (3) UT-FT-015 (4) UT-FT-062（運営者だけの API）・UT-FT-024・045（ほかの応答に名前・ID がない）。入力: UT-FT-021・028・041・061・066 | F3〜F5 |
+| NFR-005 | 現在地を取らない。プライバシーポリシーに項目がある | `Permissions-Policy: geolocation=()`（F7。ステージングで確認）、位置情報の API を使うコードがない（レビュー）、UT-FT-150 | F7, F10 |
+| NFR-006 | カバレッジ 100% | 各 PR の CI | F1〜F10 |
+| NFR-007 | E2E をスマホの画面の大きさで実行して通る | E2E-FT-03 | F7 |
+
+## 10. 要確認・未解決の一覧
+
+### 10.1 要確認（PM・implementer が、入れた版の型定義と UT で確かめる。指示者の判断は不要）
+
+| ID | 内容 | 本書の扱い |
+|---|---|---|
+| C-F01 | `maplibre-gl` の最新の安定版・ライセンス（BSD-3-Clause の認識）・依存するパッケージのライセンス・型定義が同じパッケージにあるか。設定の書き方: `attributionControl` を畳まない書き方（`{ compact: false }` の認識）、`map.on("load" / "error" / "click" / "touchstart" / "touchmove" / "touchend")`、`queryRenderedFeatures`、`getSource(...).setData`、CSS のパス（`maplibre-gl/dist/maplibre-gl.css`）、WebGL がないときに作成で例外を投げるか | §8。PR-F7 で入れた版で確かめ、PR の説明と本書に書く。書き方が違えば、同じ結果になる書き方に替える |
+| C-F02 | OpenFreeMap のスタイルの URL（`https://tiles.openfreemap.org/styles/liberty` の認識）と、スタイルが読みに行くホスト（タイル・文字・アイコン）がすべて `tiles.openfreemap.org` か | `src/map/config.ts`・§4.7.3 の CSP。PR-F7 で、OpenFreeMap の公式ページか、入れたあとにステージングのブラウザの通信の記録で確かめる |
+| C-F03 | CI の Playwright の Chromium（画面を出さない動かし方）で WebGL が使えるか | §6.3 の注。使えなければ起動のオプションを足し、それでもだめなら E2E-FT-01〜03 をステージングに回す |
+| C-F04 | `@cloudflare/vite-plugin` の開発サーバーが `public/_headers` を付けるか。付けるとき、CSP（`script-src 'self'`）が開発用の埋め込みのスクリプトを止めないか | §4.7.3。止めるなら開発のときだけ付かない形を PM と決める。本番・ステージングで付くことはステージングで確かめる |
+| C-F05 | D1 の `batch` が 1 つのトランザクションとして動く（途中の失敗で全部が戻り、ほかの要求が間に入らない）こと | §2.5・§3.2。UT-FT-032（同時の編集の 409 と、履歴の行が 0 行）と UT-FT-036（batch の 2 つ目以降の SQL を `failingDb` で失敗させたときに、1 つ目も残らない）で確かめる |
+| C-F06 | SQLite の行の値の比べ方 `(created_at, id) < (?, ?)` で索引が使われるか | UT-FT-007 の `EXPLAIN QUERY PLAN`。使われなければ `created_at < ? OR (created_at = ? AND id < ?)` に替える |
+| C-F07 | Hono 5.0.4 の `app.routes` に、`app.route()` で足した子のルートが `/api` を含む全体のパスで入るか（`routes: RouterRoute[]` があることは、2026-12-28 に別の作業ディレクトリの `node_modules/hono/dist/hono-base.d.ts` で確かめた） | UT-FT-010。入らなければ、子のアプリごとの `routes` に親のパスを足して比べる |
+| C-F08 | D1 が外部キーの制約を守らせること（`ON DELETE SET NULL`・`CASCADE` が効く） | §2.2。UT-FT-001 は定義だけを見るので、PR-F1 で `user` の行を消したときに `spot.created_by` が空、`catch_post` が消えることを UT に足す（FR-006 の手順の前提になるため） |
+| C-F09 | `drizzle-kit generate --name features` でマイグレーションのファイルの名前を付けられるか | §2.2。付けられなければ生成された名前のまま |
+| C-F10 | 地図の最初の中心とズーム（案: 緯度 10.35・経度 123.75・ズーム 8。セブ島の全体が見える認識） | `src/map/config.ts`。ステージングで指示者が目で確かめ、変えるときは値だけを直す |
+
+### 10.2 未解決の問題（PM の判断）
+
+| # | 内容 | 本書の案 |
+|---|---|---|
+| P-F01 | 基本設計 §5.2 の索引との違い: `spot` の「非表示でないものの `created_at`」を作らない。`catch_post` の 2 つの索引を部分の索引（非表示でないもの）にせず、`id` を足す。`report` は (`created_at`, `id`) だけにし、`status`・`spot_id` の索引は FR-031 の PR で足す | 使う問い合わせに合わせた。`spot` の一覧は全部の行を読むので索引で減らず、書き込みが増えるだけ。運営者は非表示のものも同じ並びで見るので、部分の索引では使えない。`id` は同じ時刻の並びと続きの印のため。使わない索引は書き込みを増やすだけなので、使う PR で足す。基本設計の考え方（索引を使い、表全体を読まない）は変わらないので、`change-request` は出さない案。PM が違うと判断すれば基本設計の表に合わせる |
+| P-F02 | 変更履歴の行数の上限（U-12 = A、1 人 1 日 250 行）は `rate_limit` で数えるので、FR-040 と一緒に後に回る | CR-005（FR-040 を後に回す）に含まれると解釈した。それまでの容量の増え方は §2.6（最悪でも 1 か月で約 9%）。PM が「U-12 は別」と判断すれば、指示者に確認する |
+| P-F03 | SCR-14 の「対応状況の変更」（API-061）と API-060 の `status` の絞り込みは FR-031 なので作らない。通報はすべて「未対応」のまま | 運営者は非表示にすることで対応する。FR-030 の受入基準（運営者が一覧で確認できる）は満たす |
+| P-F04 | 運営者の「非表示にする／表示に戻す」を、SCR-14 だけでなく SCR-04・SCR-07 にも出す（基本設計 §3.1 では SCR-14） | 通報のない投稿も非表示にでき、FR-032 を通報によらず確かめられるため。同じ API（API-062・063）を使い、増える部品は `VisibilityToggle` の 1 つだけ |
+| P-F05 | 自由入力の「使えない文字」（§4.2.1）は、基本設計 §4.3 の規則にない | 表示名（auth.md P-6）と同じ考え方の、規則を狭める追加。複数行の項目では改行だけを許す。基本設計の変更としては扱わない案 |
+| P-F06 | API-033 に `version` を足し、同時の編集を 409 にする（基本設計 §4.1 にない） | 変更履歴の「変更前」の値が正しいことを保つため。`conflict` は auth.md で足した記号 |
+| P-F07 | 「未確認」のときの情報源など、入れられない項目に値があったら、黙って捨てずに 400 にする | 画面は欄を空にしてから送るので、通常は起きない。値が残っていることに気づかないまま保存されるのを避ける |
+| P-F08 | D1 のエラーを、新しいルートでは受け止めず `app.onError` に任せる（`me.ts` はルートの中で受け止めて、決まった文とエラーの種類を出す） | 分岐を増やさず、ログに出すものを 1 か所で決めるため（§2.5）。ログからはどの API かが分からないが、基本設計 §7.4 の「パスの型」は Workers Logs の要求の記録で分かる認識 |
+| P-F09 | 本文の大きさの上限を、API-021 で 8KB、API-033 で 16KB、API-050 で 4KB に広げる（§2.4） | auth.md §4.8 の「以後の機能」の行に従って決めた |
+| P-F10 | SCR-07 は、保存した SNS の URL を表示の前にもう一度 `normalizeSnsUrl` に通し、通らない値はリンクにしない | DB を直接変えたときなどの二重の守り。保存の時点で確かめているので、通常は何も変わらない |
+| P-F11 | 自分の投稿への通報と、同じ人の同じ対象への何度もの通報を止めない | 要件にない。回数の制限は FR-040 |
+| P-F12 | `src/pages/HomePage.tsx` と `src/api.ts` の `fetchHealth` を消す（auth.md §10.2 P-7 の宿題） | 呼ぶ画面がなくなるため。`/api/health`・`/api/health/db`（API-090・091）は残す |
+| P-F13 | 1 回の保存の変更履歴の行は同じ時刻で、並びが決まらない | 画面が、同じ時刻の行を項目の順に並べ直す。ページの境目で 1 回の保存が分かれることはありうる（50 件のうち、1 回の保存は最大 12 行） |
+| P-F14 | 確認日・釣った日の年を 1900 以上にする（`Date.UTC` が 0〜99 年を 1900 年代として扱うため） | 規則を狭める追加。P-F05 と同じ扱い |
+
+### 10.3 指示者の判断が必要なこと
+
+| ID | 内容 | 本書の案 |
+|---|---|---|
+| J-1 | **新しいパッケージ `maplibre-gl` を入れてよいか**（§8）。0 円の OSS（ライセンスは BSD-3-Clause の認識。入れたあと確かめて PR に書く）。版は入れる時点の最新の安定版を固定で。地図の画面（FR-014）と、地図で位置を選ぶ釣り場の登録（FR-020）に要る（ADR-0004 で MapLibre を使うことは承認済み。パッケージを入れることの承認） | 入れる。承認が出るまで PR-F7 を始めない |
+| J-2 | **利用規約・プライバシーポリシーの文面**（§4.9 の案）。とくに次の 4 点: ① 退会・削除・問い合わせの連絡先を「招待を受けたときの連絡の方法」とする（リポジトリが公開なので、メールアドレスを文に書けない）、② 準拠法を日本の法律とする（運営者は日本在住。Q-021）、③ 地図を表示するときに OpenFreeMap へ IP アドレスなどが送られることを書く、④ 制定日を 2026-12-31 とする | 案のとおり。指示者が確認・修正した文だけを PR-F10 に入れ、確認の記録を PR に残す |
+| ― | （参考。本書の判断ではない）ステージング・本番へのマイグレーションの適用（`0002_features.sql`）は、指示者が `d1 export` で書き出してから行う（HNS-032） | 12/30 のステージングのデプロイの手順に入れる |
+
+## 11. レビュー記録
+
+| # | 指摘 | 重要度 | 対応 | 確認者 |
+|---|---|---|---|---|
+| ― | （まだレビューしていない） | | | |
