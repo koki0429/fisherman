@@ -67,3 +67,14 @@ export function RequireOnboarding({ children }: { children: ReactNode }) {
   }
   return children;
 }
+
+// 運営者だけの画面の門番（詳細設計 features.md §2.1 #56・§4.7.1。SCR-14）。RequireOnboarding の内側で使う。
+// 運営者でなければ、知らないパスと同じ文言 notFound だけを出す（運営者の画面があることを知らせない。中身も
+// 描かないので、画面の API も呼ばない。§2.3 の /api/admin/* の扱いと同じ考え方）
+export function RequireAdmin({ children }: { children: ReactNode }) {
+  const { state } = useAuth();
+  if (state.status === "member" && state.me.isAdmin) {
+    return children;
+  }
+  return <h1>{t("notFound")}</h1>;
+}
