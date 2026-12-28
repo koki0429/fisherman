@@ -1,39 +1,53 @@
-import { useEffect, useState } from "react";
-import { fetchHealth } from "./api";
+import { Outlet, Route, Routes } from "react-router";
+import { AuthProvider } from "./auth/AuthProvider";
+import { RequireAuth, RequireOnboarding } from "./auth/RequireAuth";
+import { Header } from "./components/Header";
 import { t } from "./i18n";
+import { HomePage } from "./pages/HomePage";
+import { PrivacyPage, TermsPage } from "./pages/LegalPages";
+import { LoginPage } from "./pages/LoginPage";
+import { NotInvitedPage } from "./pages/NotInvitedPage";
 
-type HealthState = "loading" | "ok" | "error";
+// 知らないパスで出す文言（詳細設計 auth.md §4.6・§4.7）。画面の ID はない
+function NotFound() {
+  return <h1>{t("notFound")}</h1>;
+}
 
-const healthMessageKey = {
-  loading: "healthLoading",
-  ok: "healthOk",
-  error: "healthError",
-} as const;
-
-export function App() {
-  const [health, setHealth] = useState<HealthState>("loading");
-
-  useEffect(() => {
-    // アンマウント後に結果が届いても、React は状態の更新を無視するだけなので後始末は不要
-    fetchHealth()
-      .then(() => {
-        setHealth("ok");
-      })
-      .catch(() => {
-        setHealth("error");
-      });
-  }, []);
-
+// ログインが必要な画面の共通の枠。門番（RequireAuth）を通ったあとにだけ、ヘッダーと中身を出す
+function MemberLayout() {
   return (
-    <main>
-      <h1>{t("appTitle")}</h1>
-      <p>{t("tagline")}</p>
-      <p>
-        {t("healthLabel")}:{" "}
-        <output data-testid="health-status" data-state={health}>
-          {t(healthMessageKey[health])}
-        </output>
-      </p>
-    </main>
+    <RequireAuth>
+      <Header />
+      <main>
+        <Outlet />
+      </main>
+    </RequireAuth>
+  );
+}
+
+// ルーティング（詳細設計 auth.md §4.6）。BrowserRouter（main.tsx）の内側で描く
+export function App() {
+  return (
+    <AuthProvider>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/not-invited" element={<NotInvitedPage />} />
+        {/* SCR-12・13 は公開のページ（門番の外。§4.6） */}
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route element={<MemberLayout />}>
+          <Route
+            index
+            element={
+              <RequireOnboarding>
+                <HomePage />
+              </RequireOnboarding>
+            }
+          />
+          {/* RequireOnboarding は付けない（/welcome のルートは PR-6 で足すため。§4.6） */}
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Routes>
+    </AuthProvider>
   );
 }
