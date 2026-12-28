@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { roundCoordinate, validateCreateSpot, validateSpotInfo, validateUpdateSpot } from "./spot";
+import {
+  MAX_SPOT_VERSION,
+  roundCoordinate,
+  validateCreateSpot,
+  validateSpotInfo,
+  validateUpdateSpot,
+} from "./spot";
 
 // UT-FT-104: 釣り場の登録と、情報の更新の規則（詳細設計 features.md §4.2.2・§4.2.3。UT-FT-021・022・028・029 と同じ値を含む）
 const TODAY = "2026-12-28";
@@ -320,6 +326,21 @@ describe("UT-FT-104: validateUpdateSpot", () => {
     });
   });
 
+  it("境界: version が MAX_SPOT_VERSION（8.64e15 − 1。version + 1 が Date の最大の時刻）は通る", () => {
+    expect(MAX_SPOT_VERSION).toBe(8_639_999_999_999_999);
+    expect(new Date(MAX_SPOT_VERSION + 1).getTime()).toBe(8.64e15);
+    const result = validateUpdateSpot({ ...VALID, version: MAX_SPOT_VERSION }, TODAY);
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        version: MAX_SPOT_VERSION,
+        fee: VALID_FEE,
+        fishing: VALID_FISHING,
+        note: "看板で確認",
+      },
+    });
+  });
+
   it("境界: 備考 100 文字は通る", () => {
     const result = validateUpdateSpot({ ...VALID, note: "あ".repeat(100) }, TODAY);
     expect(result).toEqual({
@@ -338,6 +359,16 @@ describe("UT-FT-104: validateUpdateSpot", () => {
     ["version が負", { ...VALID, version: -1 }, { version: "invalid_version" }],
     ["version が小数", { ...VALID, version: 1.5 }, { version: "invalid_version" }],
     ["version が安全な整数の外", { ...VALID, version: 2 ** 53 }, { version: "invalid_version" }],
+    [
+      "version が 8.64e15（version + 1 が Date の範囲の外）",
+      { ...VALID, version: 8.64e15 },
+      { version: "invalid_version" },
+    ],
+    [
+      "version が Number.MAX_SAFE_INTEGER",
+      { ...VALID, version: Number.MAX_SAFE_INTEGER },
+      { version: "invalid_version" },
+    ],
     ["version がない", { ...VALID, version: undefined }, { version: "invalid_version" }],
     ["fee がない", { ...VALID, fee: undefined }, { fee: "required" }],
     ["fee が null", { ...VALID, fee: null }, { fee: "required" }],
