@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -65,6 +65,21 @@ class FakeObserver {
 function useFakeObserver() {
   FakeObserver.instances = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
+}
+
+// LoadMore が IntersectionObserver をつなぐまで待ち、つながっている 1 つを返す。
+// つなぐのは描画のあとの useEffect なので、「もっと見る」が DOM に出た時点ではまだつながっていないことがある
+// （findByRole は DOM の変化で解決し、useEffect は React が別のタスクで動かすため。負荷のときに順番が入れ替わる）
+async function activeObserver(): Promise<FakeObserver> {
+  return waitFor(() => {
+    const active = FakeObserver.active();
+    expect(active).toHaveLength(1);
+    const [observer] = active;
+    if (!observer) {
+      throw new Error("IntersectionObserver がつながっていない");
+    }
+    return observer;
+  });
 }
 
 function Harness({ fetchPage }: { fetchPage: FetchPage<Item> }) {
@@ -323,20 +338,19 @@ describe("UT-FT-110: usePagedList と LoadMore", () => {
       const button = await screen.findByRole("button", { name: "もっと見る" });
 
       // 読み込み中（1 ページ目）はつながない。読み終えたら、ボタンを 1 つだけ見る
-      const [observer] = FakeObserver.active();
-      expect(FakeObserver.active()).toHaveLength(1);
-      expect(observer?.observed).toEqual([button]);
+      const observer = await activeObserver();
+      expect(observer.observed).toEqual([button]);
 
       // 画面に入っていない知らせでは読まない
       act(() => {
-        observer?.trigger(false);
+        observer.trigger(false);
       });
       expect(fetchPage).toHaveBeenCalledTimes(1);
 
       // 同じ知らせが続けて 2 回来ても、送るのは 1 回だけ
       act(() => {
-        observer?.trigger(false, true);
-        observer?.trigger(true);
+        observer.trigger(false, true);
+        observer.trigger(true);
       });
       expect(fetchPage.mock.calls).toEqual([[null], ["c1"]]);
       // 読み込み中は見るのをやめる
@@ -358,9 +372,10 @@ describe("UT-FT-110: usePagedList と LoadMore", () => {
         .mockRejectedValueOnce(new ApiError(500, "internal"));
       renderHarness(fetchPage);
       await screen.findByRole("button", { name: "もっと見る" });
+      const observer = await activeObserver();
 
       act(() => {
-        FakeObserver.active()[0]?.trigger(true);
+        observer.trigger(true);
       });
 
       expect(await screen.findByRole("alert")).toHaveTextContent("読み込めませんでした。");

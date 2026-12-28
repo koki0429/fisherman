@@ -20,6 +20,11 @@ vi.mock("./api", async (importOriginal) => ({
   fetchAdminReports: vi.fn(),
 }));
 
+// 地図の描画（CX-6。maplibre-gl は jsdom で動かない）は偽物にする（features.md §7 の「lazy の地図の画面」）
+vi.mock("./map/MapCanvas", () => ({
+  MapCanvas: () => <div data-testid="map-canvas" />,
+}));
+
 const catchItem: CatchItem = {
   id: "00000000-0000-4000-8000-000000000001",
   spot: { id: "00000000-0000-4000-8000-0000000000a1", name: "Moalboal の桟橋" },
@@ -355,6 +360,7 @@ describe("UT-AU-119: every path of the route table", () => {
     | "spotNew"
     | "spotDetail"
     | "spotEdit"
+    | "map"
     | "adminReports"
     | "notFound";
 
@@ -370,6 +376,7 @@ describe("UT-AU-119: every path of the route table", () => {
     spotNew: () => screen.findByRole("heading", { level: 1, name: "釣り場の登録" }),
     spotDetail: () => screen.findByRole("heading", { level: 1, name: "Moalboal の桟橋" }),
     spotEdit: () => screen.findByRole("group", { name: "料金" }),
+    map: () => screen.findByTestId("map-canvas"),
     adminReports: () => screen.findByRole("heading", { level: 1, name: "通報の一覧" }),
     notFound: () => screen.findByRole("heading", { name: "ページが見つかりません" }),
   };
@@ -416,6 +423,12 @@ describe("UT-AU-119: every path of the route table", () => {
     [`/spots/${spotId}/edit`, "member", "spotEdit", `/spots/${spotId}/edit`],
     [`/spots/${spotId}/edit/extra`, "onboarding", "welcome", "/welcome"],
     [`/spots/${spotId}/edit/extra`, "member", "notFound", `/spots/${spotId}/edit/extra`],
+    // UT-FT-115: F7 の分（/map。lazy の読み込み中の表示は App.map.test.tsx）
+    ["/map", "signedOut", "login", "/login"],
+    ["/map", "onboarding", "welcome", "/welcome"],
+    ["/map", "member", "map", "/map"],
+    ["/map/extra", "onboarding", "welcome", "/welcome"],
+    ["/map/extra", "member", "notFound", "/map/extra"],
     // UT-FT-115: F9 の分（/admin/reports。運営者だけ。運営者でなければ知らないパスと同じ文言）
     ["/admin/reports", "signedOut", "login", "/login"],
     ["/admin/reports", "onboarding", "welcome", "/welcome"],

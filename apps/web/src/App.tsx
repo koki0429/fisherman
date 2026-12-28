@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Outlet, Route, Routes, useLocation } from "react-router";
 import { AuthProvider } from "./auth/AuthProvider";
 import { RequireAdmin, RequireAuth, RequireOnboarding } from "./auth/RequireAuth";
@@ -13,6 +14,9 @@ import { SpotEditPage } from "./pages/SpotEditPage";
 import { SpotNewPage } from "./pages/SpotNewPage";
 import { TimelinePage } from "./pages/TimelinePage";
 import { WelcomePage } from "./pages/WelcomePage";
+
+// SCR-05 地図は、開いたときに初めて読み込む（maplibre-gl を最初の画面のファイルに入れない。NFR-001・features.md §4.7.1）
+const MapPage = lazy(() => import("./pages/MapPage"));
 
 // 知らないパスで出す文言（詳細設計 auth.md §4.6・§4.7）。画面の ID はない
 function NotFound() {
@@ -30,6 +34,15 @@ function CatchNewRoute() {
 function SpotNewRoute() {
   const { search } = useLocation();
   return <SpotNewPage key={search} />;
+}
+
+// 地図の画面を読み込んでいる間は「読み込み中…」を出す
+function MapRoute() {
+  return (
+    <Suspense fallback={<p role="status">{t("loading")}</p>}>
+      <MapPage />
+    </Suspense>
+  );
 }
 
 // ログインが必要な画面の共通の枠。門番（RequireAuth）を通ったあとにだけ、ヘッダーと中身を出す
@@ -70,6 +83,8 @@ export function App() {
             <Route index element={<TimelinePage />} />
             {/* SCR-06 釣果の投稿（?spotId= で釣り場を選んだ状態） */}
             <Route path="/catches/new" element={<CatchNewRoute />} />
+            {/* SCR-05 地図（lazy。F7） */}
+            <Route path="/map" element={<MapRoute />} />
             {/* SCR-08 釣り場の登録（?lat=&lng=）・SCR-07 釣り場の詳細・SCR-09 釣り場の情報の編集（F8） */}
             <Route path="/spots/new" element={<SpotNewRoute />} />
             <Route path="/spots/:id" element={<SpotDetailPage />} />

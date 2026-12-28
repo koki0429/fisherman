@@ -1,0 +1,16 @@
+{
+  "version": 8,
+  "name": "E2E",
+  "sources": {
+    "e2e-tiles": {
+      "type": "raster",
+      "tiles": ["https://tiles.openfreemap.org/e2e/{z}/{x}/{y}.png"],
+      "tileSize": 256,
+      "attribution": "E2E の地図の出典"
+    }
+  },
+  "layers": [
+    { "id": "background", "type": "background", "paint": { "background-color": "#dde8f0" } },
+    { "id": "e2e-tiles", "type": "raster", "source": "e2e-tiles" }
+  ]
+}
