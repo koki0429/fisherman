@@ -218,6 +218,10 @@ export function validateSpotInfo(
       );
 }
 
+// version（= updated_at の ms）の上限。Date が表せる最大の時刻は 8.64e15 ms で、サーバーは新しい updated_at を
+// max(今の時刻, version + 1) にするので、version + 1 も 8.64e15 以下になるよう、8.64e15 より小さい値に絞る（§4.2.3）
+export const MAX_SPOT_VERSION = 8.64e15 - 1;
+
 export type UpdateSpotErrorKey =
   "version" | "fee" | "fishing" | "note" | `fee.${SpotInfoField}` | `fishing.${SpotInfoField}`;
 export type UpdateSpotError = SpotInfoError | "invalid_version";
@@ -230,7 +234,11 @@ export function validateUpdateSpot(
   const errors: Partial<Record<UpdateSpotErrorKey, UpdateSpotError>> = {};
 
   const version = readField(input, "version");
-  const versionOk = typeof version === "number" && Number.isSafeInteger(version) && version >= 0;
+  const versionOk =
+    typeof version === "number" &&
+    Number.isSafeInteger(version) &&
+    version >= 0 &&
+    version <= MAX_SPOT_VERSION;
   if (!versionOk) {
     errors.version = "invalid_version";
   }
