@@ -459,6 +459,17 @@ describe("UT-FT-066: 非表示の要求の誤り（API-062・063）", () => {
       ["UUID の形でない ID", () => "abc", true],
       ["大文字の UUID", () => targetId.toUpperCase(), true],
     ];
+
+    // 確かめる順番は本文の規則が先（§4.6.6）。ID の形が違っても、本文が規則違反なら 400
+    it('UUID の形でない ID ＋ 本文の規則違反（hidden: "true"）→ 400 invalid_input（本文が先）', async () => {
+      const before = await featureRowsSnapshot();
+
+      const response = await setVisibility(admin.cookie, kind, "abc", { hidden: "true" });
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ status: "error", code: "invalid_input" });
+      expect(await featureRowsSnapshot()).toEqual(before);
+    });
     it.each(notFoundCases)("%s → 404 not_found。行が変わらない", async (_label, id, hidden) => {
       const before = await featureRowsSnapshot();
 

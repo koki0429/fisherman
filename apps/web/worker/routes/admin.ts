@@ -8,7 +8,6 @@ import type {
   OkResponse,
   ReportTargetState,
 } from "../../shared/api";
-import { isPlainObject } from "../../shared/validation/fields";
 import { catchPost, report, spot, user } from "../db/schema";
 import { errorResponse } from "../errors";
 import { type Cursor, decodeCursor, encodeCursor } from "../lib/cursor";
@@ -132,7 +131,7 @@ async function changeVisibility(
   table: HideableTable,
 ): Promise<Response> {
   const body = await readJsonObject(c);
-  const hidden = isPlainObject(body) ? body.hidden : undefined;
+  const hidden = body?.hidden;
   if (typeof hidden !== "boolean") {
     // 真偽値だけ（"true"・1・項目なしは不可）
     return errorResponse(c, 400, "invalid_input");
