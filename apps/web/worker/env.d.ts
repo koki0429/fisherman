@@ -9,9 +9,10 @@ declare namespace Cloudflare {
     // シークレット（Cloudflare のシークレットと .dev.vars。リポジトリに値を書かない）
     BETTER_AUTH_SECRET: string;
     GOOGLE_CLIENT_SECRET: string;
-    // 許可アドレス・運営者のアドレス（コンマ区切り）。未設定ならだれも許可しない（worker/auth/allowlist.ts）
-    ALLOWED_EMAILS: string;
-    ADMIN_EMAILS: string;
+    // 許可アドレス・運営者のアドレス（コンマ区切り）。未設定のことがあるため undefined も受ける。
+    // 未設定ならだれも許可しない（worker/auth/allowlist.ts を通して読む）
+    ALLOWED_EMAILS: string | undefined;
+    ADMIN_EMAILS: string | undefined;
   }
 }
 
