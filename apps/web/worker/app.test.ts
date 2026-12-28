@@ -378,41 +378,41 @@ describe("UT-AU-036: 同意前は、/api/me と /api/me/onboarding 以外が 403
 });
 
 describe("UT-AU-060: 本文の大きさの上限（1KB。§4.8）", () => {
-  // ちょうど size バイトの、正しい API-011 の本文
-  function onboardingBodyOf(size: number): string {
-    const base = JSON.stringify({ acceptTerms: true, displayName: "太郎", pad: "" });
-    const padding = "x".repeat(size - new TextEncoder().encode(base).length);
-    return JSON.stringify({ acceptTerms: true, displayName: "太郎", pad: padding });
+  // app.request に文字列の本文を渡すと Content-Length が付かない（読みながら数える側に入る）。
+  // §4.8 の 2 つの判定を両方試すため、Content-Length を明示した要求と、ストリームの本文（Content-Length なし）を分けて作る。
+  const encoder = new TextEncoder();
+
+  // base に pad を足して、JSON にしたときにちょうど size バイトにする
+  function jsonOfSize(base: Record<string, unknown>, size: number): string {
+    const padding = "x".repeat(size - encoder.encode(JSON.stringify({ ...base, pad: "" })).length);
+    const body = JSON.stringify({ ...base, pad: padding });
+    expect(encoder.encode(body).length).toBe(size);
+    return body;
   }
 
-  it("ちょうど 1024 バイトは通る", async () => {
-    const { cookie } = await signIn(env, MEMBER);
-    const body = onboardingBodyOf(MAX_REQUEST_BODY_BYTES);
+  function headersFor(cookie: string | undefined): Record<string, string> {
+    const headers: Record<string, string> = { Origin: ORIGIN, "Content-Type": "application/json" };
+    if (cookie !== undefined) {
+      headers.Cookie = cookie;
+    }
+    return headers;
+  }
 
-    const response = await apiRequest(env, "/api/me/onboarding", { method: "POST", cookie, body });
-
-    expect(new TextEncoder().encode(body).length).toBe(1024);
-    expect(response.status).toBe(200);
-    expect((await memberRow())?.display_name).toBe("太郎");
-  });
-
-  it("1025 バイトは 413 invalid_input。保存されない", async () => {
-    const { cookie } = await signIn(env, MEMBER);
-
-    const response = await apiRequest(env, "/api/me/onboarding", {
+  // §4.8 の 1 つ目: Content-Length を見て、本文を読まずに判定する
+  function withContentLength(path: string, body: string, cookie?: string): Request {
+    const length = String(encoder.encode(body).length);
+    const request = new Request(`http://localhost${path}`, {
       method: "POST",
-      cookie,
-      body: onboardingBodyOf(MAX_REQUEST_BODY_BYTES + 1),
+      headers: { ...headersFor(cookie), "Content-Length": length },
+      body,
     });
+    expect(request.headers.get("Content-Length")).toBe(length);
+    return request;
+  }
 
-    expect(response.status).toBe(413);
-    expect(await response.json()).toEqual({ status: "error", code: "invalid_input" });
-    expect(await memberRow()).toEqual({ display_name: null, terms_accepted_at: null });
-  });
-
-  it("Content-Length のない本文（読みながら数える）も、1025 バイトなら 413", async () => {
-    const { cookie } = await signIn(env, MEMBER);
-    const bytes = new TextEncoder().encode(onboardingBodyOf(MAX_REQUEST_BODY_BYTES + 1));
+  // §4.8 の 2 つ目: Content-Length がないので、読みながら数える（2 回に分けて流す）
+  function streamed(path: string, body: string, cookie?: string): Request {
+    const bytes = encoder.encode(body);
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(bytes.subarray(0, 512));
@@ -420,51 +420,101 @@ describe("UT-AU-060: 本文の大きさの上限（1KB。§4.8）", () => {
         controller.close();
       },
     });
+    const request = new Request(`http://localhost${path}`, {
+      method: "POST",
+      headers: headersFor(cookie),
+      body: stream,
+    });
+    expect(request.headers.has("Content-Length")).toBe(false);
+    expect(request.headers.has("Transfer-Encoding")).toBe(false);
+    return request;
+  }
 
-    const response = await app.request(
-      "/api/me/onboarding",
-      {
-        method: "POST",
-        headers: { Origin: ORIGIN, "Content-Type": "application/json", Cookie: cookie },
-        body: stream,
-      },
-      env,
-    );
+  const transports = [
+    ["Content-Length を明示", withContentLength],
+    ["Content-Length なし（ストリームの本文）", streamed],
+  ] as const;
 
-    expect(response.status).toBe(413);
-    expect(await memberRow()).toEqual({ display_name: null, terms_accepted_at: null });
+  describe.each(transports)("API-011（%s）", (_label, build) => {
+    it("ちょうど 1024 バイトは通る。保存される", async () => {
+      const { cookie } = await signIn(env, MEMBER);
+      const body = jsonOfSize({ acceptTerms: true, displayName: "太郎" }, MAX_REQUEST_BODY_BYTES);
+
+      const response = await app.request(build("/api/me/onboarding", body, cookie), undefined, env);
+
+      expect(response.status).toBe(200);
+      expect((await memberRow())?.display_name).toBe("太郎");
+    });
+
+    it("1025 バイトは 413 invalid_input。保存されない", async () => {
+      const { cookie } = await signIn(env, MEMBER);
+      const body = jsonOfSize(
+        { acceptTerms: true, displayName: "太郎" },
+        MAX_REQUEST_BODY_BYTES + 1,
+      );
+
+      const response = await app.request(build("/api/me/onboarding", body, cookie), undefined, env);
+
+      expect(response.status).toBe(413);
+      expect(await response.json()).toEqual({ status: "error", code: "invalid_input" });
+      expect(await memberRow()).toEqual({ display_name: null, terms_accepted_at: null });
+    });
+  });
+
+  describe.each(transports)("API-001（%s）", (_label, build) => {
+    it("ちょうど 1024 バイトは通る。verification が 1 行増える", async () => {
+      const body = jsonOfSize({ provider: "google" }, MAX_REQUEST_BODY_BYTES);
+
+      const response = await app.request(build("/api/auth/sign-in/social", body), undefined, env);
+
+      expect(response.status).toBe(200);
+      expect(await countRows("verification")).toBe(1);
+    });
+
+    it("1025 バイトは 413 invalid_input。verification が増えない", async () => {
+      const body = jsonOfSize({ provider: "google" }, MAX_REQUEST_BODY_BYTES + 1);
+
+      const response = await app.request(build("/api/auth/sign-in/social", body), undefined, env);
+
+      expect(response.status).toBe(413);
+      expect(await response.json()).toEqual({ status: "error", code: "invalid_input" });
+      expect(await countRows("verification")).toBe(0);
+    });
+  });
+
+  describe.each(transports)("API-003（%s）", (_label, build) => {
+    it("ちょうど 1024 バイトは通る。session が消える", async () => {
+      const { cookie } = await signIn(env, MEMBER);
+      const body = jsonOfSize({}, MAX_REQUEST_BODY_BYTES);
+
+      const response = await app.request(build("/api/auth/sign-out", body, cookie), undefined, env);
+
+      expect(response.status).toBe(200);
+      expect(await countRows("session")).toBe(0);
+    });
+
+    it("1025 バイトは 413 invalid_input。session が残る", async () => {
+      const { cookie } = await signIn(env, MEMBER);
+      const body = jsonOfSize({}, MAX_REQUEST_BODY_BYTES + 1);
+
+      const response = await app.request(build("/api/auth/sign-out", body, cookie), undefined, env);
+
+      expect(response.status).toBe(413);
+      expect(await response.json()).toEqual({ status: "error", code: "invalid_input" });
+      expect(await countRows("session")).toBe(1);
+    });
   });
 
   it("ログインなしなら、大きい本文でも 401（① ② が先）", async () => {
-    const response = await apiRequest(env, "/api/me/onboarding", {
-      method: "POST",
-      body: onboardingBodyOf(MAX_REQUEST_BODY_BYTES + 1),
-    });
+    const body = jsonOfSize({ acceptTerms: true, displayName: "太郎" }, MAX_REQUEST_BODY_BYTES + 1);
+
+    const response = await app.request(
+      withContentLength("/api/me/onboarding", body),
+      undefined,
+      env,
+    );
 
     expect(response.status).toBe(401);
-  });
-
-  it("API-001 も 1025 バイト以上なら 413。verification が増えない", async () => {
-    const body = JSON.stringify({ provider: "google", pad: "x".repeat(MAX_REQUEST_BODY_BYTES) });
-
-    const response = await apiRequest(env, "/api/auth/sign-in/social", { method: "POST", body });
-
-    expect(response.status).toBe(413);
-    expect(await response.json()).toEqual({ status: "error", code: "invalid_input" });
-    expect(await countRows("verification")).toBe(0);
-  });
-
-  it("API-003 も 1025 バイト以上なら 413。session が残る", async () => {
-    const { cookie } = await signIn(env, MEMBER);
-
-    const response = await apiRequest(env, "/api/auth/sign-out", {
-      method: "POST",
-      cookie,
-      body: JSON.stringify({ pad: "x".repeat(MAX_REQUEST_BODY_BYTES) }),
-    });
-
-    expect(response.status).toBe(413);
-    expect(await countRows("session")).toBe(1);
   });
 });
 
