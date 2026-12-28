@@ -16,7 +16,7 @@
   "send_metrics": false,
   // 定時の処理（worker/scheduled.ts）。UTC 19:00 = マニラ 3:00 に 1 日 1 回、
   // 期限切れの verification の行を消す（詳細設計 auth.md §2.5）。
-  // triggers は env.staging・env.production に引き継がれる（wrangler の inheritable な項目。C-11）
+  // triggers は env.staging・env.production に引き継がれる（wrangler 4.176.2 で確認。auth.md §2.5・C-11）
   "triggers": { "crons": ["0 19 * * *"] },
   // 秘密でない設定（詳細設計 auth.md §2.1 #33・§6.5）。vars は env.staging・env.production に引き継がれないので、
   // 環境ごとに書く。シークレット（BETTER_AUTH_SECRET・GOOGLE_CLIENT_SECRET・ALLOWED_EMAILS・ADMIN_EMAILS）は
