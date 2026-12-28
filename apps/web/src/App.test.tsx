@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatchItem } from "../shared/api";
-import { fetchCatches, fetchSpots } from "./api";
+import { fetchCatches, fetchSpot, fetchSpotChanges, fetchSpots } from "./api";
 import { App } from "./App";
 
 // UT-AU-111・118・119・124・126（ルートの表）。詳細設計 auth.md §4.6・§6.2
@@ -15,6 +15,8 @@ vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   fetchCatches: vi.fn(),
   fetchSpots: vi.fn(),
+  fetchSpot: vi.fn(),
+  fetchSpotChanges: vi.fn(),
 }));
 
 const catchItem: CatchItem = {
@@ -32,6 +34,16 @@ const catchItem: CatchItem = {
   spotHidden: false,
 };
 
+const unknownInfo = {
+  status: "unknown",
+  note: null,
+  source: null,
+  sourceNote: null,
+  sourceUrl: null,
+  checkedOn: null,
+  updatedByName: null,
+} as const;
+
 beforeEach(() => {
   vi.mocked(fetchCatches).mockResolvedValue({
     status: "ok",
@@ -39,6 +51,22 @@ beforeEach(() => {
     nextCursor: null,
   });
   vi.mocked(fetchSpots).mockResolvedValue({ status: "ok", spots: [] });
+  vi.mocked(fetchSpot).mockResolvedValue({
+    status: "ok",
+    spot: {
+      id: catchItem.spot.id,
+      name: catchItem.spot.name,
+      lat: 9.9426,
+      lng: 123.3962,
+      createdByName: "太郎",
+      createdAt: Date.UTC(2026, 11, 20),
+      version: Date.UTC(2026, 11, 20),
+      hidden: false,
+      fee: unknownInfo,
+      fishing: unknownInfo,
+    },
+  });
+  vi.mocked(fetchSpotChanges).mockResolvedValue({ status: "ok", changes: [], nextCursor: null });
 });
 
 const memberMe = { status: "ok", displayName: "太郎", onboarded: true, isAdmin: false };
@@ -217,6 +245,24 @@ describe("App routes", () => {
     expect(screen.getByRole("textbox", { name: "魚の種類" })).toHaveValue("");
   });
 
+  // SCR-08 は ?lat=&lng= が変わったら作り直す（位置の初めの値は、開いたときの ?lat=&lng= から作るため。F7 の地図から移るとき）
+  it("resets SCR-08 when ?lat=&lng= changes", async () => {
+    const user = userEvent.setup();
+    stubApi([() => Response.json(memberMe)]);
+    renderApp(["/spots/new?lat=10&lng=123"]);
+    const lat = await screen.findByRole("textbox", { name: "緯度" });
+    expect(lat).toHaveValue("10");
+    await user.type(screen.getByRole("textbox", { name: "釣り場の名前" }), "桟橋");
+
+    await act(async () => {
+      await navigate("/spots/new?lat=11.5&lng=124");
+    });
+
+    expect(screen.getByRole("textbox", { name: "緯度" })).toHaveValue("11.5");
+    expect(screen.getByRole("textbox", { name: "経度" })).toHaveValue("124");
+    expect(screen.getByRole("textbox", { name: "釣り場の名前" })).toHaveValue("");
+  });
+
   it("moves / to SCR-03 at /welcome before onboarding, under the header", async () => {
     stubApi([() => Response.json(onboardingMe)]);
 
@@ -291,8 +337,20 @@ describe("App routes", () => {
 // UT-AU-119: PR-6 で /welcome を足したあとの、ルートの表（§4.6）のすべてのパスと門番。
 // UT-FT-115: features.md §4.7.1 のルート（F6: / と /catches/new）も同じ表で確かめる
 describe("UT-AU-119: every path of the route table", () => {
+  const spotId = catchItem.spot.id;
+
   type Screen =
-    "login" | "notInvited" | "terms" | "privacy" | "welcome" | "home" | "catchNew" | "notFound";
+    | "login"
+    | "notInvited"
+    | "terms"
+    | "privacy"
+    | "welcome"
+    | "home"
+    | "catchNew"
+    | "spotNew"
+    | "spotDetail"
+    | "spotEdit"
+    | "notFound";
 
   // それぞれの画面が出たことを確かめる目印
   const markers: Record<Screen, () => Promise<HTMLElement>> = {
@@ -303,6 +361,9 @@ describe("UT-AU-119: every path of the route table", () => {
     welcome: () => screen.findByRole("heading", { name: "はじめての設定" }),
     home: () => screen.findByRole("heading", { level: 1, name: "タイムライン" }),
     catchNew: () => screen.findByRole("heading", { level: 1, name: "釣果の投稿" }),
+    spotNew: () => screen.findByRole("heading", { level: 1, name: "釣り場の登録" }),
+    spotDetail: () => screen.findByRole("heading", { level: 1, name: "Moalboal の桟橋" }),
+    spotEdit: () => screen.findByRole("group", { name: "料金" }),
     notFound: () => screen.findByRole("heading", { name: "ページが見つかりません" }),
   };
 
@@ -335,6 +396,18 @@ describe("UT-AU-119: every path of the route table", () => {
     ["/does-not-exist", "member", "notFound", "/does-not-exist"],
     ["/catches/new/extra", "onboarding", "welcome", "/welcome"],
     ["/catches/new/extra", "member", "notFound", "/catches/new/extra"],
+    // UT-FT-115: F8 の分（/spots/new・/spots/:id・/spots/:id/edit）
+    ["/spots/new?lat=10&lng=123", "signedOut", "login", "/login"],
+    ["/spots/new?lat=10&lng=123", "onboarding", "welcome", "/welcome"],
+    ["/spots/new?lat=10&lng=123", "member", "spotNew", "/spots/new"],
+    [`/spots/${spotId}`, "signedOut", "login", "/login"],
+    [`/spots/${spotId}`, "onboarding", "welcome", "/welcome"],
+    [`/spots/${spotId}`, "member", "spotDetail", `/spots/${spotId}`],
+    [`/spots/${spotId}/edit`, "signedOut", "login", "/login"],
+    [`/spots/${spotId}/edit`, "onboarding", "welcome", "/welcome"],
+    [`/spots/${spotId}/edit`, "member", "spotEdit", `/spots/${spotId}/edit`],
+    [`/spots/${spotId}/edit/extra`, "onboarding", "welcome", "/welcome"],
+    [`/spots/${spotId}/edit/extra`, "member", "notFound", `/spots/${spotId}/edit/extra`],
   ])("%s while %s shows %s at %s", async (path, state, expected, finalPath) => {
     stubApi([states[state]]);
 

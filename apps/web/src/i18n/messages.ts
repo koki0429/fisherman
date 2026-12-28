@@ -122,6 +122,14 @@ export const ja = {
   spotPositionLabel: "位置（緯度・経度）",
   spotNewNoPosition: "地図で位置を選んでから登録してください。",
   spotNewSubmit: "登録する",
+  // SCR-08 の位置の入力欄（地図の画面（F7）がなくても登録できるように。features.md §4.7.2・§11 の 34）
+  spotLatLabel: "緯度",
+  spotLngLabel: "経度",
+  spotPositionHelp:
+    "地図で選んだ位置が入ります。直接入力するときは、数で入力してください（例: 緯度 10.3157、経度 123.8854）。",
+  fieldInvalidLat: "緯度は −90〜90 の数で入力してください。",
+  fieldInvalidLng: "経度は −180〜180 の数で入力してください。",
+  sourcePlaceholder: "情報源を選んでください",
   spotEditTitle: "釣り場の情報の編集",
   spotEditSubmit: "保存する",
   spotNoChangeSaved: "変更はありません。",
