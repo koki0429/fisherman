@@ -1,0 +1,9 @@
+# HTTP ヘッダー（詳細設計 features.md §2.1 #46・§4.7.3、基本設計 §1.4 #5・§7.2）。
+# Cloudflare の静的ファイルの配信で付く（本番・ステージング）。地図のスタイルとタイルは https://tiles.openfreemap.org から
+# ブラウザが直接読む。MapLibre の Worker は同じオリジンのファイル（'self'）と blob: から作る
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; child-src blob:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(), camera=(), microphone=()
