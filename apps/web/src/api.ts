@@ -1,5 +1,23 @@
-import type { ErrorCode, HealthResponse, MeResponse, OnboardingRequest } from "../shared/api";
+import type {
+  AdminReportsResponse,
+  CatchListResponse,
+  CreateCatchRequest,
+  CreateReportRequest,
+  CreatedResponse,
+  CreateSpotRequest,
+  ErrorCode,
+  HealthResponse,
+  MeResponse,
+  OnboardingRequest,
+  SpotChangesResponse,
+  SpotDetailResponse,
+  SpotListResponse,
+  UpdateSpotRequest,
+  UpdateSpotResponse,
+  VisibilityRequest,
+} from "../shared/api";
 import { GOOGLE_AUTH_ORIGIN } from "../shared/auth";
+import { isUuidString } from "../shared/validation/fields";
 import { assignLocation } from "./navigation";
 
 export async function fetchHealth(fetchFn: typeof fetch = fetch): Promise<HealthResponse> {
@@ -66,13 +84,46 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
-// 書き込みの要求（§4.1 の Origin・Content-Type の確認に合う形）
-function postJson(path: string, body: unknown): Promise<Response> {
+// 書き込みの要求（auth.md §4.1 の Origin・Content-Type の確認に合う形。features.md §2.1 #27）。
+// Content-Type: application/json は、本文のない DELETE にも必ず付ける
+function sendJson(
+  method: "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<Response> {
   return request(path, {
-    method: "POST",
+    method,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+}
+
+// 読み込みの要求。応答の本文を JSON として返す
+async function getJson<T>(path: string): Promise<T> {
+  const response = await request(path);
+  return (await response.json()) as T;
+}
+
+// クエリを URLSearchParams で作る。値が空（undefined・null・空文字）の項目は付けない
+function withQuery(path: string, params: Record<string, string | null | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") {
+      query.set(name, value);
+    }
+  }
+  const text = query.toString();
+  return text === "" ? path : `${path}?${text}`;
+}
+
+// パスの中の ID。UUID の形でない ID（".." など。送るとパスが変わる）は送らずに、サーバーと同じ
+// 404 not_found の ApiError で投げる（形の違う ID はサーバーも D1 を読まずに 404。features.md §2.3）。
+// 呼ぶ関数はどれも async にし、同期の例外ではなく失敗した Promise で返す
+function segment(id: string): string {
+  if (!isUuidString(id)) {
+    throw new ApiError(404, "not_found");
+  }
+  return id;
 }
 
 // API-010 GET /api/me
@@ -83,12 +134,14 @@ export async function fetchMe(): Promise<MeResponse> {
 
 // API-011 POST /api/me/onboarding（詳細設計 auth.md §3.4・§4.3）。400・409 などは ApiError で投げる
 export async function submitOnboarding(body: OnboardingRequest): Promise<void> {
-  await postJson("/api/me/onboarding", body);
+  await sendJson("POST", "/api/me/onboarding", body);
 }
 
 // API-001。応答の url の送り先が Google のときだけ移る（よそのサイトに移されないように。§4.6 SCR-01）
 export async function startGoogleSignIn(): Promise<void> {
-  const response = await postJson("/api/auth/sign-in/social", { provider: "google" });
+  const response = await sendJson("POST", "/api/auth/sign-in/social", {
+    provider: "google",
+  });
   const url = readField(await response.json(), "url");
   if (typeof url !== "string" || !URL.canParse(url) || new URL(url).origin !== GOOGLE_AUTH_ORIGIN) {
     throw new Error("Unexpected sign-in URL");
@@ -98,5 +151,78 @@ export async function startGoogleSignIn(): Promise<void> {
 
 // API-003。4xx を成功として扱うかは画面が決める（§3.5 の 3）
 export async function signOut(): Promise<void> {
-  await postJson("/api/auth/sign-out", {});
+  await sendJson("POST", "/api/auth/sign-out", {});
+}
+
+// ---- 釣り場・釣果・通報・運営者（詳細設計 features.md §2.1 #27・§4.4〜4.6）----
+// 2xx 以外は、どれも ApiError で投げる（画面は handleApiError と §4.8 の文言で扱う。§4.7.1）
+
+// API-030 GET /api/spots
+export function fetchSpots(): Promise<SpotListResponse> {
+  return getJson("/api/spots");
+}
+
+// API-032 GET /api/spots/:id
+export async function fetchSpot(id: string): Promise<SpotDetailResponse> {
+  return getJson(`/api/spots/${segment(id)}`);
+}
+
+// API-031 POST /api/spots（201）
+export async function createSpot(body: CreateSpotRequest): Promise<CreatedResponse> {
+  const response = await sendJson("POST", "/api/spots", body);
+  return (await response.json()) as CreatedResponse;
+}
+
+// API-033 PATCH /api/spots/:id
+export async function updateSpot(id: string, body: UpdateSpotRequest): Promise<UpdateSpotResponse> {
+  const response = await sendJson("PATCH", `/api/spots/${segment(id)}`, body);
+  return (await response.json()) as UpdateSpotResponse;
+}
+
+// API-034 GET /api/spots/:id/changes?cursor=（cursor は前の応答の nextCursor をそのまま渡す）
+export async function fetchSpotChanges(
+  id: string,
+  cursor?: string | null,
+): Promise<SpotChangesResponse> {
+  return getJson(withQuery(`/api/spots/${segment(id)}/changes`, { cursor }));
+}
+
+// API-020 GET /api/catches?cursor=&spotId=
+export function fetchCatches(
+  params: { cursor?: string | null; spotId?: string | null } = {},
+): Promise<CatchListResponse> {
+  return getJson(withQuery("/api/catches", { cursor: params.cursor, spotId: params.spotId }));
+}
+
+// API-021 POST /api/catches（201）
+export async function createCatch(body: CreateCatchRequest): Promise<CreatedResponse> {
+  const response = await sendJson("POST", "/api/catches", body);
+  return (await response.json()) as CreatedResponse;
+}
+
+// API-023 DELETE /api/catches/:id（本文なし。Content-Type は付ける）
+export async function deleteCatch(id: string): Promise<void> {
+  await sendJson("DELETE", `/api/catches/${segment(id)}`);
+}
+
+// API-050 POST /api/reports（201。通報の ID は返らない）
+export async function createReport(body: CreateReportRequest): Promise<void> {
+  await sendJson("POST", "/api/reports", body);
+}
+
+// API-060 GET /api/admin/reports?cursor=（運営者だけ）
+export function fetchAdminReports(cursor?: string | null): Promise<AdminReportsResponse> {
+  return getJson(withQuery("/api/admin/reports", { cursor }));
+}
+
+// API-062 PATCH /api/admin/catches/:id/visibility（運営者だけ）
+export async function setCatchVisibility(id: string, hidden: boolean): Promise<void> {
+  const body: VisibilityRequest = { hidden };
+  await sendJson("PATCH", `/api/admin/catches/${segment(id)}/visibility`, body);
+}
+
+// API-063 PATCH /api/admin/spots/:id/visibility（運営者だけ）
+export async function setSpotVisibility(id: string, hidden: boolean): Promise<void> {
+  const body: VisibilityRequest = { hidden };
+  await sendJson("PATCH", `/api/admin/spots/${segment(id)}/visibility`, body);
 }
