@@ -138,7 +138,7 @@ describe("UT-FT-150: プライバシーポリシーの NFR-005 の項目", () =>
     ).toBeInTheDocument();
   });
 
-  it("退会後に名前なしで残るものと、Cloudflare の要求の記録（3 日間）がある", () => {
+  it("退会後に名前なしで残るものと、Cloudflare の要求の記録（7 日間）がある", () => {
     renderAt("/privacy");
 
     expect(
@@ -146,6 +146,6 @@ describe("UT-FT-150: プライバシーポリシーの NFR-005 の項目", () =>
         /退会したあとも残りますが、表示名は消え、「退会したメンバー」と表示されます/u,
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/要求の記録.*短い期間（3 日間）だけ残します。/u)).toBeInTheDocument();
+    expect(screen.getByText(/要求の記録.*短い期間（7 日間）だけ残します。/u)).toBeInTheDocument();
   });
 });
