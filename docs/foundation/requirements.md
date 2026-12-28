@@ -6,6 +6,7 @@
 | 0.2 | 2026-12-20 | Claude（PM） | 未承認 | レビュー指摘 25 件を反映（§10） |
 | 0.3 | 2026-12-21 | Claude（PM） | 未承認 | 手順をスキルに、役割をサブエージェント定義に分離（コンテキスト消費の削減）。FND-012 を Must・① に変更、FND-015 を追加 |
 | 0.4 | 2026-12-22 | Claude（PM） | 未承認 | 統括 PM を Muse から Claude Duet の Claude に変更（指示者が決定）。§2・§4・§7 を更新 |
+| 0.5 | 2026-12-27 | Claude（PM） | FND-011 の変更: 指示者が承認（2026-12-26、基本設計書の U-03） | FND-011 の受入基準を手動のデプロイに改めた（CR-004） |
 
 > 対象読者: PM・作業者。指示者向けの要約は `docs/project/approval-request.md`。
 
@@ -94,7 +95,7 @@ flowchart TD
 | FND-008 | リポジトリ雛形（モノレポ、フロント/バック、共通設定）を作る | 雛形で `lint`・`typecheck`・`test`（カバレッジ 100% 強制）・`dev` が成功する。ログイン確認（Better Auth）と D1 クエリを含む API で、Workers の CPU 時間を実測し、10ms に対する余裕を記録している。`.gitignore` を Node/Wrangler 用（`.dev.vars*`、`.wrangler/`、`node_modules/`、`coverage/`、`playwright-report/` 等）に置き換え、現在の Python 用の設定（`lib/` `build/` の除外など）を削除している | Must | ② |
 | FND-009 | Docker によるローカル開発環境を作る | `docker compose up` でフロント＋API＋ローカル D1 が起動し、再起動後もデータが残る | Must | ② |
 | FND-010 | CI を作る | プルリクエストごとに lint・型チェック・UT（カバレッジ 100% 未満で失敗）・E2E・シークレットスキャンが自動実行される。Dependabot が有効。main への直接 push が禁止されている | Must | ② |
-| FND-011 | ステージング/本番の 2 環境へのデプロイ手順を作る | main へのマージでステージング、指示者の承認後のタグ付けで本番にデプロイされる | Must | ② |
+| FND-011 | ステージング/本番の 2 環境へのデプロイ手順を作る | 指示者が手順書どおりに、自分の端末からステージング・本番へデプロイできる（Q-022 = A。CR-004） | Must | ② |
 | FND-012 | サブエージェントの役割定義を作る | `.claude/agents/` に researcher・designer・implementer・tester・reviewer の定義があり、それぞれ必要なスキルと道具（ツール）だけを持っている | Must | ① |
 | FND-013 | 無料枠の使用量を自動で監視する | 1 日 1 回の自動実行で使用量を取得し、上限の 70% を超えたら GitHub Issue が起票される（方式は `tech-stack.md` §3） | Must | ② |
 | FND-014 | 別アプリへの転用手順を作る | アプリ固有の部分の一覧と、複製してから開発を始めるまでの手順が記載されている | Could | ③以降 |
