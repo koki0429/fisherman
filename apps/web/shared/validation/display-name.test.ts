@@ -60,6 +60,10 @@ describe("UT-AU-121: 使えない文字（UT-AU-055 と同じ値の表）", () =
     ["U+200E", "a\u200Eb"],
     ["U+200F", "a\u200Fb"],
     ["U+061C（ALM）", "a\u061Cb"],
+    ["対になっていないサロゲート（上位だけ）", "太\uD83D郎"],
+    ["対になっていないサロゲート（下位だけ）", "太\uDC68郎"],
+    ["対になっていないサロゲートだけ", "\uD800"],
+    ["上位と下位の順が逆", "a\uDC68\uD83Db"],
   ])("%s は invalid_char", (_label, input) => {
     expect(validateDisplayName(input)).toEqual(ng("invalid_char"));
   });
@@ -69,8 +73,21 @@ describe("UT-AU-121: 使えない文字（UT-AU-055 と同じ値の表）", () =
     ["U+2065（範囲の外）", "a\u2065b", "a\u2065b"],
     ["前後だけの改行は trim() で取れる", " 太郎\n", "太郎"],
     ["ZWJ を含む絵文字の家族", FAMILY, FAMILY],
+    ["対になったサロゲート（絵文字 1 文字）", "\u{1F3A3}", "\u{1F3A3}"],
+    ["幅のない文字を含むが、見える文字もある", "太\u200B郎", "太\u200B郎"],
   ])("%s は使える", (_label, input, value) => {
     expect(validateDisplayName(input)).toEqual(ok(value));
+  });
+
+  it.each([
+    ["ZWJ だけ", "\u200D"],
+    ["U+200B（幅のない空白）だけ", "\u200B\u200B"],
+    ["U+200C・U+2060・U+FEFF だけ", "\u200C\u2060\uFEFF"],
+    ["空白と ZWJ と U+200B だけ", " \u200D\u3000\u200B "],
+    ["異体字セレクターだけ", "\uFE0F"],
+    ["ハングルの埋め字だけ", "\u3164"],
+  ])("見た目が空（%s）は required", (_label, input) => {
+    expect(validateDisplayName(input)).toEqual(ng("required"));
   });
 
   it("使えない文字があり 21 文字を超えていても、invalid_char が先", () => {

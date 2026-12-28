@@ -280,6 +280,8 @@ describe("UT-AU-055: 表示名の使えない文字", () => {
     ["U+200E", "a\u200Eb"],
     ["U+200F", "a\u200Fb"],
     ["U+061C", "a\u061Cb"],
+    ["対になっていないサロゲート", "太\uD83D郎"],
+    ["見た目が空（ZWJ と U+200B だけ）", "\u200D\u200B"],
   ])("%s は 400 invalid_input。行が変わらない", async (_label, displayName) => {
     const { cookie } = await signIn(env, MEMBER);
 
@@ -298,6 +300,7 @@ describe("UT-AU-055: 表示名の使えない文字", () => {
     ["U+2065（範囲の外）", "a\u2065b", "a\u2065b"],
     ["前後だけの改行", " 太郎\n", "太郎"],
     ["ZWJ を含む絵文字の家族", FAMILY, FAMILY],
+    ["幅のない文字を含むが、見える文字もある", "太\u200B郎", "太\u200B郎"],
   ])("%s は 200 で保存される", async (_label, displayName, saved) => {
     const { cookie } = await signIn(env, MEMBER);
 
