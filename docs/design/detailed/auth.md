@@ -197,9 +197,9 @@
 ### 2.5 期限切れの `verification` の削除（`worker/scheduled.ts`。C-02）
 
 - Better Auth は、ログインが成功したときに使い終わった行を消す想定（要確認 C-02）。ログインを途中でやめたときと、bot が API-001 だけを呼んだときの行は残りうるため、**Better Auth の動きによらず、自分の定時の処理で消す**。
-- `wrangler.jsonc` の `triggers.crons` に `"0 19 * * *"`（UTC 19:00 = マニラ 3:00。1 日 1 回）を足す。環境ごとに引き継がれるか、各環境に書く必要があるかは要確認 C-11。
+- `wrangler.jsonc` の `triggers.crons` に `"0 19 * * *"`（UTC 19:00 = マニラ 3:00。1 日 1 回）を足す。`triggers` は `env.staging`・`env.production` に引き継がれるので、最上位にだけ書く（2026-12-28 確認。wrangler 4.176.2 の設定の読み込みで `triggers` が引き継がれる項目として扱われている。C-11 の前半）。
 - 処理: `DELETE FROM verification WHERE expires_at < :now`（Drizzle の `lt`）。`expires_at` がちょうど今の行は消さない（境界）。消した行数だけをログに出さず、エラーのときだけ「`verification cleanup failed`」と出す（行の中身は出さない）。
-- 無料枠への影響: 消した行の分だけ書き込みに数える。1 日に作られる行の数を超えないので、§7.5 の見積りの内側。Cron Trigger の無料プランの上限（アカウントあたりの数）は要確認 C-11。
+- 無料枠への影響: 消した行の分だけ書き込みに数える。1 日に作られる行の数を超えないので、§7.5 の見積りの内側。Cron Trigger の無料プランの上限（アカウントあたりの数）は要確認 C-11（後半は未確認のまま）。
 
 ### 2.6 `/api/auth/*` の受け口（`worker/auth/routes.ts`）
 
@@ -577,6 +577,7 @@ sequenceDiagram
   - CX-5: `migrations/0001_auth.sql`
   - CX-6 は本書の範囲では使わない（地図がない）
 - **対象外にしない**: `worker/auth/*`（認証の設定。基本設計 §8 で明記）、`worker/db/schema.ts`、`worker/index.ts`、`worker/scheduled.ts`、`src/main.tsx`、`src/auth/*`、`src/pages/*`。`istanbul ignore` は使わない。
+  - `worker/index.ts` は中身が import と `export default { … }` だけなので、計測の印を付けても数える文・関数・分岐が 0 個になり、カバレッジの表に出ない（2026-12-28 確認。除外の設定ではない）。つなぎ込みは UT-AU-048 で確かめる。処理を足せば表に出る。
 - 書き方の工夫（100% にできない分岐を作らない）:
   - 判定はすべて引数で受ける小さな関数に分ける（`isAllowedEmail(env, email)`、`isJsonContentType(value)`、`stripAccountTokens(data)` など）。フックの中身も `createDatabaseHooks(env, db)` が返す関数として、Better Auth を通さずに直接 UT できるようにする（UT-AU-006〜011）。Better Auth を通す UT（UT-AU-013〜022）は、つなぎ目が実際に効くことを確かめる。
   - 「起きないはずの場合」のための分岐（たとえば型の上で `null` かもしれない値）は、書くなら関数の引数で作れるようにして UT で通す。作れないものは書かない。
