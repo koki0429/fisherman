@@ -6,7 +6,7 @@ test("loads the page and shows a healthy API", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "fisherman" })).toBeVisible();
   const status = page.getByTestId("health-status");
   await expect(status).toHaveAttribute("data-state", "ok");
-  await expect(status).toHaveText("OK");
+  await expect(status).toHaveText("正常");
 });
 
 test("the DB health endpoint answers from local D1", async ({ request }) => {
