@@ -7,6 +7,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { t } from "../i18n";
 import { fishingStatusLabel } from "../i18n/labels";
 import { MapCanvas } from "../map/MapCanvas";
+import { MAP_LICENSE_PATH } from "../map/config";
 import type { LngLat } from "../map/pointer";
 import { legendItems } from "../map/spot-features";
 
@@ -170,6 +171,9 @@ export default function MapPage() {
               />
             </div>
           )}
+          <p>
+            <a href={MAP_LICENSE_PATH}>{t("mapLicense")}</a>
+          </p>
           {picked && (
             <PickConfirm
               position={picked}

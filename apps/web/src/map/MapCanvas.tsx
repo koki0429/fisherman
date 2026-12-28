@@ -1,5 +1,6 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
+  type ErrorEventType,
   type GeoJSONSource,
   type MapMouseEvent,
   type MapTouchEvent,
@@ -76,8 +77,10 @@ export function MapCanvas({ spots, onSelectSpot, onPickLocation, onError }: MapC
           "NavigationControl.ZoomOut": t("mapZoomOut"),
         },
       });
-    } catch {
-      // WebGL がないなど、地図を作れない
+    } catch (error) {
+      // WebGL がないなど、地図を作れない。原因を調べられるように、決まった文と例外をブラウザの console に出す
+      // （worker/app.ts と同じ書き方。画面には出さない）
+      console.error("map create failed", error);
       latest.current.onError();
       return;
     }
@@ -86,8 +89,10 @@ export function MapCanvas({ spots, onSelectSpot, onPickLocation, onError }: MapC
     map.addControl(new NavigationControl({ showCompass: false }), "top-right");
 
     // スタイルを読む前のエラー（スタイルを読めない）だけを「地図を表示できません」にする。
-    // スタイルを読んだあとのタイルなどのエラーでは地図は使えるので、MapLibre に任せる
-    const failBeforeStyle = () => {
+    // スタイルを読んだあとのタイルなどのエラーでは地図は使えるので、MapLibre に任せる。
+    // listener があると MapLibre は自分で console に出さないので、ここで出す
+    const failBeforeStyle = (event: ErrorEventType["error"]) => {
+      console.error("map style load failed", event.error);
       latest.current.onError();
     };
     map.on("error", failBeforeStyle);
@@ -136,6 +141,13 @@ export function MapCanvas({ spots, onSelectSpot, onPickLocation, onError }: MapC
       updateSpots.current = (next) => {
         void map.getSource<GeoJSONSource>(SPOT_SOURCE_ID)?.setData(toFeatureCollection(next));
       };
+      // 描き終えるたび（idle）に、描かれているピンの数を地図の要素の data-rendered-spots に書く。
+      // E2E-FT-01・03 が、ピンが描かれたのを待ってから 1 回だけ押すため（画面の動きには使わない）
+      map.on("idle", () => {
+        map.getContainer().dataset.renderedSpots = String(
+          map.queryRenderedFeatures({ layers: [SPOT_LAYER_ID] }).length,
+        );
+      });
 
       // 押す操作は、ピンの layer を足したあとから受ける
       map.on("touchstart", (event) => {

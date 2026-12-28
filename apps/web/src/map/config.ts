@@ -10,3 +10,7 @@ export const MAP_INITIAL_VIEW = {
   center: [123.75, 10.35],
   zoom: 8,
 } as const satisfies { center: readonly [number, number]; zoom: number };
+
+// maplibre-gl のライセンスの文（BSD-3-Clause。詳細設計 features.md §10.2 P-F16）。ビルドで vite.config.ts が
+// dist/client/licenses/maplibre-gl.txt に写す。地図の画面からリンクする（開発サーバーにはないので、ビルドのあとで開ける）
+export const MAP_LICENSE_PATH = "/licenses/maplibre-gl.txt";

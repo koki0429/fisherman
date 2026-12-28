@@ -143,6 +143,7 @@ export const ja = {
   mapLegend: "凡例",
   mapPickTitle: "この場所に釣り場を登録しますか？",
   mapPickConfirm: "ここに登録する",
+  mapLicense: "地図の部品（MapLibre）のライセンス",
   spotListTitle: "釣り場の一覧",
   spotListEmpty: "まだ釣り場がありません。",
   backToMap: "地図に戻る",

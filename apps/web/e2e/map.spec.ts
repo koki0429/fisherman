@@ -132,6 +132,16 @@ async function openMap(page: Page) {
   await waitForTilesSettled(page);
 }
 
+// ピンが描かれるまで待つ。地図は描き終えるたび（idle）に、描かれているピンの数を地図の要素の
+// data-rendered-spots に書く（src/map/MapCanvas.tsx）。ピンを描く前に押すと何も起きないので、押す前に待つ
+async function waitForPins(page: Page, count: number) {
+  await expect(page.locator("[data-rendered-spots]")).toHaveAttribute(
+    "data-rendered-spots",
+    String(count),
+    { timeout: 15_000 },
+  );
+}
+
 // 地図の真ん中からずらした点（canvas の中の位置）
 async function canvasPoint(page: Page, dx: number, dy: number) {
   const box = await page.locator(".maplibregl-canvas").boundingBox();
@@ -190,11 +200,10 @@ test("E2E-FT-01: 地図の真ん中のピンをクリックすると、釣り場
   desktopOnly();
   await openMap(page);
 
-  // ピンを描き終えるまでは何も起きないので、移るまでクリックし直す
-  await expect(async () => {
-    await page.locator(".maplibregl-canvas").click();
-    await expect(page).toHaveURL(new RegExp(`/spots/${spotId}$`, "u"), { timeout: 1_000 });
-  }).toPass({ timeout: 15_000 });
+  // ピンが描かれてから、1 回だけクリックする（押し直さない。描く前のクリックで通らないように）
+  await waitForPins(page, 1);
+  await page.locator(".maplibregl-canvas").click();
+  await expect(page).toHaveURL(new RegExp(`/spots/${spotId}$`, "u"));
   await expect(page.getByRole("heading", { level: 1, name: "セブの真ん中の桟橋" })).toBeVisible();
 });
 
@@ -235,10 +244,10 @@ test("E2E-FT-03: スマホの大きさで、地図の真ん中のピンをタッ
   mobileOnly();
   await openMap(page);
 
-  await expect(async () => {
-    await page.locator(".maplibregl-canvas").tap();
-    await expect(page).toHaveURL(new RegExp(`/spots/${spotId}$`, "u"), { timeout: 1_000 });
-  }).toPass({ timeout: 15_000 });
+  // ピンが描かれてから、1 回だけタップする（E2E-FT-01 と同じ）
+  await waitForPins(page, 1);
+  await page.locator(".maplibregl-canvas").tap();
+  await expect(page).toHaveURL(new RegExp(`/spots/${spotId}$`, "u"));
   await expect(page.getByRole("heading", { level: 1, name: "セブの真ん中の桟橋" })).toBeVisible();
 });
 

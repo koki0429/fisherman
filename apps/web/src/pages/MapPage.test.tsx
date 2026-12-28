@@ -113,6 +113,15 @@ describe("UT-FT-122: MapPage", () => {
     expect(screen.queryByText("読み込み中…")).not.toBeInTheDocument();
   });
 
+  it("地図の部品（maplibre-gl）のライセンスの文へのリンクを出す（P-F16。ビルドで写すファイル）", async () => {
+    renderPage();
+    await screen.findByTestId("map-canvas");
+
+    expect(
+      screen.getByRole("link", { name: "地図の部品（MapLibre）のライセンス" }),
+    ).toHaveAttribute("href", "/licenses/maplibre-gl.txt");
+  });
+
   it("凡例に 4 つの値の文字を出す（FR-022。色だけに頼らない）", async () => {
     renderPage();
 
@@ -242,6 +251,10 @@ describe("UT-FT-122: MapPage", () => {
     expect(
       within(screen.getByRole("region", { name: "釣り場の一覧" })).getAllByRole("link"),
     ).toHaveLength(3);
+    // ライセンスの文へのリンクも残る（地図の部品は配られているため）
+    expect(
+      screen.getByRole("link", { name: "地図の部品（MapLibre）のライセンス" }),
+    ).toBeInTheDocument();
   });
 
   it("API-030 の 401 なら /login に移る", async () => {
