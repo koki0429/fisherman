@@ -11,6 +11,7 @@
 | 0.7 | 2026-12-28 | Claude（PM） | 未承認 | PR-2 のレビューの指摘 4 件（Major 1・Minor 3）を反映 |
 | 0.8 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-3 で、入れた better-auth 1.7.32 の型定義と中身で C-02 を照合した結果を §10.1.1 に足した（書き方の違い・書き足し 4 点と、PM の判断が要る 2 点）。PR-3 のレビューの指摘 7 件（Major 1・Minor 6。PR-2 の残り 2 件を含む）を反映（§11 の 44〜50）: UT-AU-046 を 1.7.32 の動きに合わせ、B-04・B-05・B-07・B-15・§2.6 に照合の結果を反映し、P-4 を PR-4 のあとに回し、デプロイの前の `REPLACE_WITH_` の確認と、本文の大きさの上限を PR-4 で足すことを §9 に書き、B-19 の注と UT-AU-049 を直した |
 | 0.9 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-4 で、§9 の注の「`/api/*` に共通の本文の大きさの上限」を決めた（本書に値がなかったため、PM の依頼の案のとおり 1KB）: §4.8 を足し、#40 `worker/middleware/body-limit.ts`・§3.3 の 4・§4.5（`invalid_input` に 413）・§5・UT-AU-060 に反映した。#11 に `Member`・`AppEnv` の型、#37 に UT 用のヘルパー 2 つを書き足した |
+| 0.10 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-5 で、入れた `react-router` の版（8.5.5。§8）を書いた。jsdom の `window.location.assign` は置き換えられない（設定を変えられない項目）ため、移る処理を #41 `src/navigation.ts` の `assignLocation` に分けた（§7）。#30 `App.tsx` に、門番の下の共通の枠（`RequireAuth` → `Header` → 中身）を書いた。§4.7 の文言のうち SCR-03 の分（`welcome*`・`displayName*`・`errorInvalidInput`・`errorUnknown`）は PR-6 で足す |
 
 - 対応要件: FR-001（Google ログイン）、FR-002（許可アドレスの制限）、FR-003（許可アドレスの管理。毎回のリクエストでの判定だけ）、FR-004（初回の同意と表示名）、FR-005（ログアウト）、NFR-002（認証の順番・Cookie・入力の検証）、NFR-005（保存しない個人情報）、HNS-043 (5)(6)
 - 対応基本設計: `docs/design/basic-design.md` 版 1.0（承認済み）の §1.3・§1.4・§3.1〜3.2・§4.1〜4.3・§5・§6・§7.2・§8・§11（U-01 = A、U-06、U-10、C-02）、`docs/decisions/ADR-0003-authentication.md`
@@ -74,7 +75,7 @@
 | 27 | `src/pages/WelcomePage.tsx` | 新 | SCR-03 | ― | FR-004 |
 | 28 | `src/pages/HomePage.tsx` | 新 | SCR-04 の仮の画面（FR-013 の PR で置き換える）。いまの `App.tsx` の「API の状態」の表示を移す | ― | ― |
 | 29 | `src/components/Header.tsx` | 新 | SCR-15。この範囲ではアプリ名とログアウトのボタンだけ（ほかのメニューは各機能の PR で足す） | ― | FR-005 |
-| 30 | `src/App.tsx` | 変 | ルーティング（§4.6）。`AuthProvider` で全体を包む。知らないパス（`*`）で文言 `notFound`（§4.7）を出す小さな部品も、別のファイルにせず **この中に置く**（PR-5） | `App` | FR-001〜005 |
+| 30 | `src/App.tsx` | 変 | ルーティング（§4.6）。`AuthProvider` で全体を包む。知らないパス（`*`）で文言 `notFound`（§4.7）を出す小さな部品も、別のファイルにせず **この中に置く**（PR-5）。門番の下の共通の枠（`RequireAuth` の中に `Header` と中身。`/` と `*` が子のルート）もこの中に置く（PR-5） | `App` | FR-001〜005 |
 | 31 | `src/main.tsx` | 変 | `BrowserRouter` で `App` を包む。**PR-5 で既存の `main.test.tsx` を改める**: いまの UT は `./api` の `fetchHealth` だけを偽物にして `health-status` を待つので、PR-5 で `/` が門番の下になると失敗する。改めた UT は `./api` の `fetchMe` を 401 の `ApiError` を投げる偽物にし、`#root` に SCR-01（「Google でログイン」）が描かれるのを待つ（UT-AU-124）。`#root` がないときに例外を投げる分岐の UT は残す | ― | ― |
 | 32 | `src/i18n/messages.ts` | 変 | 画面の文言とエラーの `code` の文言を足す（§4.7） | ― | FR-043 |
 | 33 | `wrangler.jsonc` | 変 | 環境ごとの `vars`（`GOOGLE_CLIENT_ID`・`BETTER_AUTH_URL`）と、`triggers.crons`（§2.5）。シークレットは書かない | ― | §6.5, C-02 |
@@ -85,6 +86,7 @@
 | 38 | `e2e/smoke.spec.ts`、`docker-compose.yml` の healthcheck、`playwright.config.ts` | 変 | 基本設計 §1.4 #2 のとおり、`/api/health` ではなく `/` の 200 で確かめる。**PR-4**（`/api/health` を 401 にする PR）で、既存の E2E「loads the page and shows a healthy API」を「`/` が 200」と「`/api/health` が 401」（E2E-AU-02）に改め、既存の E2E「the DB health endpoint answers from local D1」も「`/api/health/db` が 401」（E2E-AU-02）に改める（どちらも、そのままでは PR-4 で失敗するため）。healthcheck と `playwright.config.ts` の `webServer.url`（開発サーバーの起動を待つ URL。いまは `/api/health`）も PR-4 で `/` に替える。**E2E は `.dev.vars` を前提にする**: PR-4 から `/api/health` が ① の `getSession` を通り、`BETTER_AUTH_SECRET`・`GOOGLE_CLIENT_SECRET` が未設定だと 401 ではなく 500 になって E2E-AU-02 が失敗するため、E2E の前に `cp .dev.vars.example .dev.vars`（`apps/web/` で）を行う。CI では #39 の手順に入れ、ローカルでは CLAUDE.md の「コマンド」の dev と E2E の行に書き足す（PR-4 からは `.dev.vars` なしの dev で `/api/*` がすべて 500 になるため）（どちらも PR-4）。`.dev.vars` 自体はコミットしない（`.gitignore` の既存の除外のまま。CI で作ったものもジョブの中だけで使い捨てる）。「ログインしていないと SCR-01 に移る」（E2E-AU-01）と SCR-02 の文言（E2E-AU-03）は、画面を作る **PR-5** で足す | ― | FR-002 |
 | 39 | `/.github/workflows/ci.yml`（リポジトリの直下からのパス） | 変 | **PR-4** で、`e2e` のジョブの `pnpm test:e2e` の前に、`.dev.vars.example` を `.dev.vars` に写す手順（`cp apps/web/.dev.vars.example apps/web/.dev.vars`）を足す（#38）。GitHub のシークレットは使わない（値はダミーで足りるため）。`quality` のジョブは変えない（Worker の UT は #35 のバインディングで動く） | ― | FR-002, NFR-F05 |
 | 40 | `worker/middleware/body-limit.ts` | 新 | 要求の本文の大きさの上限（§4.8）。Hono の `bodyLimit`（`hono/body-limit`。新しいパッケージではない）に、上限と 413 の応答を渡す。`app.ts`（§3.3 の 4）と `routes.ts`（API-001・003）で使う（PR-4） | `MAX_REQUEST_BODY_BYTES = 1024`、`limitBody` | NFR-002 |
+| 41 | `src/navigation.ts` | 新 | ほかのサイト（Google のログイン画面）に移る `window.location.assign` を 1 つの関数にする。jsdom の `location.assign` は `vi.spyOn` で置き換えられないため、`src/api.ts` の UT はこのファイルを偽物にし、このファイルの UT は同じページの中の移動（`#` だけの URL）で確かめる（PR-5） | `assignLocation(url)` | FR-001 |
 
 - テストのファイル（`*.test.ts`・`*.test.tsx`）は、上の各ファイルの隣に置く（既存のやり方と同じ）。
 - 運営者の判定のミドルウェア（基本設計 §4.2 の ⑤）は、運営者の API（FR-030〜032）の PR で `worker/middleware/admin.ts` として作る。判定に使う `isAdminEmail` は本書の範囲で作る（API-010 の「運営者か」に使うため）。
@@ -608,7 +610,7 @@ sequenceDiagram
   - **`src/auth/AuthProvider.tsx`**: 状態の分かれ方と `clear()` は UT-AU-125、`handleApiError` は UT-AU-108 で通す
   - `getAuth` の「1 つにまとめる」の分岐は UT-AU-051 で、`BETTER_AUTH_URL` が `http:`／`https:` の分岐は UT-AU-014・051 で通す。
   - `worker/index.ts` の `scheduled` は、`cloudflare:test` の `createScheduledController` などで呼ぶ（要確認 C-12）。呼べないときは `scheduled` の中身を `worker/scheduled.ts` の関数にし、`index.ts` は渡すだけにして、`index.ts` の UT で関数が呼ばれることを確かめる。
-  - 画面の `window.location.assign` は `vi.spyOn` で置き換える（jsdom は画面の移動をしない）。
+  - 画面の `window.location.assign` は `vi.spyOn` で置き換える（jsdom は画面の移動をしない）。**PR-5 の結果**: jsdom の `location.assign` は設定を変えられない項目で `vi.spyOn` が失敗するため、#41 `src/navigation.ts` の `assignLocation` に分け、`src/api.ts` の UT では `vi.mock` でこれを偽物にする。
 - それでも 100% にできない箇所が出たら、implementer が `docs/test/coverage-exceptions.md` に起票し、指示者の許可が出るまで除外の設定を入れない（phase-implement スキル）。
 
 ## 8. 新しく必要なパッケージ（入れない。実装の PR で入れる）
@@ -616,7 +618,7 @@ sequenceDiagram
 | パッケージ（npm の名前） | 入れる先 | 版 | 用途 | 費用・ライセンス |
 |---|---|---|---|---|
 | `better-auth` | `apps/web` の `dependencies` | 入れる時点の最新の安定版（**要確認 C-02**。版を `pnpm-lock.yaml` で固定し、その版の公式文書で §2.2・§2.3・§2.4 の書き方を照合する） | 認証。Drizzle のアダプター（`better-auth/adapters/drizzle`）も同じパッケージに入っている想定（要確認） | 0 円。OSS（MIT の認識。要確認） |
-| `react-router` | `apps/web` の `dependencies` | 入れる時点の最新の安定版（要確認。v7 以降の認識） | 画面の切り替えを URL と合わせる（基本設計 §3.2・ADR-0001）。地図の画面の遅延読み込み（§7.1）にも使う | 0 円。OSS（MIT の認識。要確認） |
+| `react-router` | `apps/web` の `dependencies` | 入れる時点の最新の安定版（要確認。v7 以降の認識）。**PR-5 で 8.5.5 を固定の版（`^` なし）で入れた**（2026-12-28 の `latest`。MIT。`BrowserRouter`・`MemoryRouter`・`Routes`・`Navigate` の宣言的な書き方を使う） | 画面の切り替えを URL と合わせる（基本設計 §3.2・ADR-0001）。地図の画面の遅延読み込み（§7.1）にも使う | 0 円。OSS（MIT の認識。要確認） |
 
 - 入れないもの: `@better-auth/cli`（スキーマは手で書き、§2.4 と UT で照合する）、Better Auth の画面用のクライアント（`better-auth/react` などは使わず、`src/api.ts` から 2 本の `fetch` で呼ぶ。部品を少なくし、UT しやすくする）、JWT のライブラリ（テストの ID トークンは、必要なら WebCrypto で作る）、Hono の CSRF のミドルウェア（基本設計 §4.2 のとおり使わない）。
 - どちらもサービスではなく、0 円のライブラリなので、`service-research` スキルの対象外。Worker の大きさ（圧縮後 3MB。要確認 C-06）に収まるかは、PR-3 のビルドで確かめる。

@@ -1,70 +1,179 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
+import { useEffect } from "react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { fetchHealth } from "./api";
 
-vi.mock("./api", () => ({ fetchHealth: vi.fn() }));
+// UT-AU-111・118・124（PR-5 の時点のルート）。詳細設計 auth.md §4.6・§6.2
 
-const mockedFetchHealth = vi.mocked(fetchHealth);
+const memberMe = { status: "ok", displayName: "太郎", onboarded: true, isAdmin: false };
+const onboardingMe = { status: "ok", displayName: null, onboarded: false, isAdmin: false };
+const unauthorized = () =>
+  Response.json({ status: "error", code: "unauthorized" }, { status: 401 });
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
+// パスごとに応答を返す fetch の偽物。/api/me の応答は呼ばれた順に使い、最後のものを繰り返す
+function stubApi(meResponses: (() => Response)[]) {
+  let meCalls = 0;
+  const fetchFn = vi.fn<typeof fetch>((input) => {
+    // 画面の API は、どれもパスの文字列で呼ぶ
+    const path = input as string;
+    if (path === "/api/me") {
+      const next = meResponses[Math.min(meCalls, meResponses.length - 1)];
+      meCalls += 1;
+      return Promise.resolve(next ? next() : unauthorized());
+    }
+    if (path === "/api/health") {
+      return Promise.resolve(Response.json({ status: "ok" }));
+    }
+    if (path === "/api/auth/sign-out") {
+      return Promise.resolve(Response.json({ success: true }));
+    }
+    return Promise.reject(new Error(`unexpected request: ${path}`));
   });
-  return { promise, resolve, reject };
+  vi.stubGlobal("fetch", fetchFn);
+  return fetchFn;
+}
+
+let navigate!: NavigateFunction;
+
+// 今のパスを画面に出し、履歴を動かす関数を取り出す部品
+function Probe() {
+  const location = useLocation();
+  const navigateFn = useNavigate();
+  // 描画のあとに取り出す（描画の中で外の変数を書き換えない）
+  useEffect(() => {
+    navigate = navigateFn;
+  });
+  return <output data-testid="path">{location.pathname}</output>;
+}
+
+function renderApp(initialEntries: string[], initialIndex = 0) {
+  render(
+    <MemoryRouter initialEntries={initialEntries} initialIndex={initialIndex}>
+      <App />
+      <Probe />
+    </MemoryRouter>,
+  );
+}
+
+function pathOf() {
+  return screen.getByTestId("path").textContent;
 }
 
 afterEach(() => {
-  mockedFetchHealth.mockReset();
+  vi.unstubAllGlobals();
 });
 
-describe("App", () => {
-  it("shows the loading state, then 正常 when the API is healthy", async () => {
-    const health = deferred<{ status: "ok" }>();
-    mockedFetchHealth.mockReturnValue(health.promise);
+describe("App routes", () => {
+  it("shows SCR-01 at /login", async () => {
+    stubApi([unauthorized]);
 
-    render(<App />);
+    renderApp(["/login"]);
 
+    expect(await screen.findByRole("button", { name: "Google でログイン" })).toBeInTheDocument();
+    expect(pathOf()).toBe("/login");
+  });
+
+  // UT-AU-111
+  it("shows SCR-02 without calling any API and without showing the error value", () => {
+    const fetchFn = stubApi([unauthorized]);
+
+    renderApp(["/not-invited?error=unable_to_create_session"]);
+
+    expect(screen.getByRole("heading", { name: "招待されていません" })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "招待されたメールアドレスの Google アカウントでログインしてください。うまくいかないときは、時間をおいてもう一度お試しください。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "ログイン画面に戻る" })).toHaveAttribute(
+      "href",
+      "/login",
+    );
+    expect(document.body).not.toHaveTextContent("unable_to_create_session");
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("moves / to /login when signed out, without showing data", async () => {
+    stubApi([unauthorized]);
+
+    renderApp(["/"]);
+
+    expect(await screen.findByRole("button", { name: "Google でログイン" })).toBeInTheDocument();
+    expect(pathOf()).toBe("/login");
+    expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "ログアウト" })).not.toBeInTheDocument();
+  });
+
+  it("shows the header and the temporary SCR-04 at / for a member", async () => {
+    stubApi([() => Response.json(memberMe)]);
+
+    renderApp(["/"]);
+
+    expect(await screen.findByRole("button", { name: "ログアウト" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "fisherman" })).toBeInTheDocument();
-    const status = screen.getByTestId("health-status");
-    expect(status).toHaveTextContent("確認中…");
-    expect(status).toHaveAttribute("data-state", "loading");
+    // SCR-04 の仮の画面は、ログインしたあとに /api/health を読む（HomePage）
+    expect(await screen.findByText("正常")).toHaveAttribute("data-state", "ok");
+    expect(pathOf()).toBe("/");
+  });
+
+  it("moves / to /welcome before onboarding (the page itself comes in PR-6)", async () => {
+    stubApi([() => Response.json(onboardingMe)]);
+
+    renderApp(["/"]);
+
+    expect(
+      await screen.findByRole("heading", { name: "ページが見つかりません" }),
+    ).toBeInTheDocument();
+    expect(pathOf()).toBe("/welcome");
+    expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a member", memberMe],
+    ["before onboarding", onboardingMe],
+  ])("shows notFound for an unknown path to %s", async (_name, me) => {
+    stubApi([() => Response.json(me)]);
+
+    renderApp(["/does-not-exist"]);
+
+    expect(
+      await screen.findByRole("heading", { name: "ページが見つかりません" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ログアウト" })).toBeInTheDocument();
+    expect(pathOf()).toBe("/does-not-exist");
+  });
+
+  it("moves an unknown path to /login when signed out", async () => {
+    stubApi([unauthorized]);
+
+    renderApp(["/does-not-exist"]);
+
+    expect(await screen.findByRole("button", { name: "Google でログイン" })).toBeInTheDocument();
+    expect(pathOf()).toBe("/login");
+    expect(screen.queryByText("ページが見つかりません")).not.toBeInTheDocument();
+  });
+
+  // UT-AU-118
+  it("does not show the previous page after signing out and going back", async () => {
+    const user = userEvent.setup();
+    // 1 回目の /api/me は同意済み、ログアウトのあとは 401
+    stubApi([() => Response.json(memberMe), unauthorized]);
+    renderApp(["/", "/"], 1);
+
+    expect(await screen.findByTestId("health-status")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "ログアウト" }));
+    expect(await screen.findByRole("button", { name: "Google でログイン" })).toBeInTheDocument();
+    expect(pathOf()).toBe("/login");
 
     await act(async () => {
-      health.resolve({ status: "ok" });
-      await health.promise;
+      await navigate(-1);
     });
 
-    expect(status).toHaveTextContent("正常");
-    expect(status).toHaveAttribute("data-state", "ok");
-    expect(mockedFetchHealth).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows an error when the API call fails", async () => {
-    mockedFetchHealth.mockRejectedValue(new Error("HTTP 503"));
-
-    render(<App />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("health-status")).toHaveAttribute("data-state", "error");
-    });
-    expect(screen.getByTestId("health-status")).toHaveTextContent("利用できません");
-  });
-
-  it("shows the screen in Japanese without a language selector, even for an English browser", async () => {
-    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
-    mockedFetchHealth.mockResolvedValue({ status: "ok" });
-
-    render(<App />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("health-status")).toHaveTextContent("正常");
-    });
-    expect(screen.getByText("API の状態", { exact: false })).toBeInTheDocument();
-    expect(screen.getByText(/近くの釣りスポット/)).toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Google でログイン" })).toBeInTheDocument();
+    expect(pathOf()).toBe("/login");
+    expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
+    expect(screen.queryByText(/近くの釣りスポット/)).not.toBeInTheDocument();
   });
 });

@@ -7,6 +7,22 @@ export const ja = {
   healthLoading: "確認中…",
   healthOk: "正常",
   healthError: "利用できません",
+  // ログイン・ログアウト（詳細設計 auth.md §4.7）
+  loginTitle: "ログイン",
+  loginWithGoogle: "Google でログイン",
+  loginStartFailed: "ログインを始められませんでした。もう一度お試しください。",
+  termsLink: "利用規約",
+  privacyLink: "プライバシーポリシー",
+  notInvitedTitle: "招待されていません",
+  notInvitedBody:
+    "招待されたメールアドレスの Google アカウントでログインしてください。うまくいかないときは、時間をおいてもう一度お試しください。",
+  backToLogin: "ログイン画面に戻る",
+  logout: "ログアウト",
+  logoutFailed: "ログアウトできませんでした。もう一度お試しください。",
+  loading: "読み込み中…",
+  connectionError: "接続できません。もう一度お試しください。",
+  retry: "再読み込み",
+  notFound: "ページが見つかりません",
 } as const;
 
 export type MessageKey = keyof typeof ja;
