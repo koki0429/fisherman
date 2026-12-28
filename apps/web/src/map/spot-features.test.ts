@@ -4,6 +4,7 @@ import { FISHING_STATUSES } from "../../shared/domain";
 import { t } from "../i18n";
 import {
   circleColorExpression,
+  countDistinctSpots,
   hitBox,
   legendItems,
   PIN_COLORS,
@@ -139,5 +140,45 @@ describe("spotIdFromFeatures", () => {
     ["no id", [{ properties: { fishingStatus: "banned" } }]],
   ])("returns null for %s", (_label, features) => {
     expect(spotIdFromFeatures(features)).toBeNull();
+  });
+});
+
+describe("countDistinctSpots", () => {
+  it("returns 0 for no pins", () => {
+    expect(countDistinctSpots([])).toBe(0);
+  });
+
+  it("counts the same spot returned from two tiles once", () => {
+    expect(
+      countDistinctSpots([
+        { properties: { id: "spot-a", fishingStatus: "banned" } },
+        { properties: { id: "spot-a", fishingStatus: "banned" } },
+      ]),
+    ).toBe(1);
+  });
+
+  it("counts different spots separately, and duplicates of each once", () => {
+    expect(
+      countDistinctSpots([
+        { properties: { id: "spot-a", fishingStatus: "banned" } },
+        { properties: { id: "spot-b", fishingStatus: "allowed" } },
+        { properties: { id: "spot-a", fishingStatus: "banned" } },
+        { properties: { id: "spot-c", fishingStatus: "unknown" } },
+        { properties: { id: "spot-b", fishingStatus: "allowed" } },
+      ]),
+    ).toBe(3);
+  });
+
+  it("does not count features without a string id", () => {
+    expect(
+      countDistinctSpots([
+        {},
+        { properties: null },
+        { properties: "spot-a" },
+        { properties: { id: 1 } },
+        { properties: { fishingStatus: "banned" } },
+        { properties: { id: "spot-a" } },
+      ]),
+    ).toBe(1);
   });
 });

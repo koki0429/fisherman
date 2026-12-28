@@ -109,13 +109,33 @@ export function hitBox(point: ScreenPoint): [[number, number], [number, number]]
   ];
 }
 
-// 押した場所にあるピン（queryRenderedFeatures の結果。上に描かれたものが先）から、釣り場の ID を決める。
-// ピンがない・id が文字でないときは null
-export function spotIdFromFeatures(features: readonly { properties?: unknown }[]): string | null {
-  const properties: unknown = features[0]?.properties;
+// 描かれたピン 1 つ（queryRenderedFeatures の結果の 1 件）の釣り場の ID。properties がない・id が文字でないときは null
+function spotIdOf(feature: { properties?: unknown } | undefined): string | null {
+  const properties: unknown = feature?.properties;
   if (typeof properties !== "object" || properties === null) {
     return null;
   }
   const id: unknown = (properties as Record<string, unknown>).id;
   return typeof id === "string" ? id : null;
+}
+
+// 押した場所にあるピン（queryRenderedFeatures の結果。上に描かれたものが先）から、釣り場の ID を決める。
+// ピンがない・id が文字でないときは null。
+// 同じ釣り場がタイルの境目で 2 件返っても、先頭の 1 件の ID を使うので結果は同じ
+export function spotIdFromFeatures(features: readonly { properties?: unknown }[]): string | null {
+  return spotIdOf(features[0]);
+}
+
+// 描かれているピン（queryRenderedFeatures の結果）の釣り場の数。properties.id の重複を除いて数える
+// （MapLibre はタイルの中でしか重複を除かず、タイルの境目にある釣り場は 2 件返りうるため）。
+// id が文字でないものは釣り場のピンではないので数えない
+export function countDistinctSpots(features: readonly { properties?: unknown }[]): number {
+  const ids = new Set<string>();
+  for (const feature of features) {
+    const id = spotIdOf(feature);
+    if (id !== null) {
+      ids.add(id);
+    }
+  }
+  return ids.size;
 }

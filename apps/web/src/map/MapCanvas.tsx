@@ -18,6 +18,7 @@ import { MAP_INITIAL_VIEW, MAP_STYLE_URL } from "./config";
 import { createMapPointer, type LngLat } from "./pointer";
 import {
   circleColorExpression,
+  countDistinctSpots,
   hitBox,
   SPOT_LAYER_ID,
   SPOT_SOURCE_ID,
@@ -142,10 +143,11 @@ export function MapCanvas({ spots, onSelectSpot, onPickLocation, onError }: MapC
         void map.getSource<GeoJSONSource>(SPOT_SOURCE_ID)?.setData(toFeatureCollection(next));
       };
       // 描き終えるたび（idle）に、描かれているピンの数を地図の要素の data-rendered-spots に書く。
-      // E2E-FT-01・03 が、ピンが描かれたのを待ってから 1 回だけ押すため（画面の動きには使わない）
+      // E2E-FT-01・03 が、ピンが描かれたのを待ってから 1 回だけ押すため（画面の動きには使わない）。
+      // タイルの境目の釣り場を 2 件と数えないように、釣り場の ID の重複を除いて数える
       map.on("idle", () => {
         map.getContainer().dataset.renderedSpots = String(
-          map.queryRenderedFeatures({ layers: [SPOT_LAYER_ID] }).length,
+          countDistinctSpots(map.queryRenderedFeatures({ layers: [SPOT_LAYER_ID] })),
         );
       });
 
