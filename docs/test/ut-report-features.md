@@ -12,7 +12,7 @@
 - 実施日 / 実施者: 2026-12-28 / Claude（実装担当。ローカル）
 - 実行コマンド: リポジトリの直下で `pnpm test`（`pnpm run test:worker && pnpm run test:client`。どちらも `--coverage`）。あわせて `pnpm lint`・`pnpm format:check`・`pnpm typecheck`・`pnpm build` が成功。ファイルごとの件数は `pnpm exec vitest run --config <設定> --reporter=json` で数えた
 - CI の実行 URL: PR #27・#30 の CI（URL は PM があとで転記する。PR #27: （未転記）、PR #30: （未転記））
-- E2E: ローカルに Chromium がないため、ローカルでは動かしていない。PR #30 の CI の `e2e` のジョブは、PR #30 の head（`e8945c0`）の `apps/web/e2e/` の 13 件（`smoke.spec.ts` 5・`map.spec.ts` 6・`spot-detail.spec.ts` 1・`timeline.spec.ts` 1）を `chromium` と `mobile` の 2 つのプロジェクトで動かす、合わせて 26 件。ジョブ全体で 21 件が通過し、5 件はプロジェクトの対象外として省略した。通過した 21 件の内訳は、地図（E2E-FT-01〜03・07〜09）7 件、E2E-FT-04 2 件、E2E-FT-05 2 件、スモーク（`/` の 200・E2E-AU-01・E2E-AU-02 の 2 件・E2E-AU-03 の 5 件 × 2 プロジェクト）10 件。省略した 5 件は、パソコンの大きさだけで動かす E2E-FT-01・02・08 の `mobile` の 3 件と、スマホの大きさだけで動かす E2E-FT-03・09 の `chromium` の 2 件。このことから、要確認 C-F03（CI の Chromium で WebGL が使えるか）と C-F11（CDP で指の動きを送れるか）は、起動のオプションを足さずに動いた。E2E-FT-06（`legal.spec.ts`）は PR #27 で足したもので、PR #30 の head にはない。PR #27 の head（`b0df376`）の `apps/web/e2e/legal.spec.ts` にあることは確かめたが、PR #27 の CI で通ったかは確かめていないので保留（PM が CI で確かめて転記する）
+- E2E: ローカルに Chromium がないため、ローカルでは動かしていない。PR #30 の CI の `e2e` のジョブは、PR #30 の head（`e8945c0`）の `apps/web/e2e/` の 13 件（`smoke.spec.ts` 5・`map.spec.ts` 6・`spot-detail.spec.ts` 1・`timeline.spec.ts` 1）を `chromium` と `mobile` の 2 つのプロジェクトで動かす、合わせて 26 件。ジョブ全体で 21 件が通過し、5 件はプロジェクトの対象外として省略した。通過した 21 件の内訳は、地図（E2E-FT-01〜03・07〜09）7 件、E2E-FT-04 2 件、E2E-FT-05 2 件、スモーク（`/` の 200・E2E-AU-01・E2E-AU-02 の 2 件・E2E-AU-03 の 5 件 × 2 プロジェクト）10 件。省略した 5 件は、パソコンの大きさだけで動かす E2E-FT-01・02・08 の `mobile` の 3 件と、スマホの大きさだけで動かす E2E-FT-03・09 の `chromium` の 2 件。このことから、要確認 C-F03（CI の Chromium で WebGL が使えるか）と C-F11（CDP で指の動きを送れるか）は、起動のオプションを足さずに動いた。E2E-FT-06（`legal.spec.ts`）は PR #27 で足したもので、PR #30 の head にはない。PR #27 の CI の `e2e` のジョブ（head `b0df376`。check run 161647878521）で、`legal.spec.ts` の 2 件（利用規約・プライバシーポリシー）を `chromium` と `mobile` の 2 つのプロジェクトで動かした 4 件がすべて通過した（PM が CI のログで確かめた）。このジョブ全体では 25 件が通過し、5 件はプロジェクトの対象外として省略した
 
 ## 1. 結果サマリ
 
@@ -23,7 +23,7 @@
 | 合計（UT） | 1,498 | 1,498 | 0 | 0 |
 | E2E-FT-01〜03・07〜09（`e2e/map.spec.ts`、PR #30 の CI。2 プロジェクト） | 6（ID の数。実行は 7 件: E2E-FT-07 は 2 つのプロジェクトで動く） | 6 | 0 | 0 |
 | E2E-FT-04・05（`e2e/spot-detail.spec.ts`・`e2e/timeline.spec.ts`、PR #30 の CI。2 プロジェクト） | 2（ID の数。実行は 4 件: どちらも 2 つのプロジェクトで動く） | 2 | 0 | 0 |
-| E2E-FT-06（`e2e/legal.spec.ts`。PR #27 で足した） | 1 | ― | ― | 1（PR #27 の CI で確認。PM が転記） |
+| E2E-FT-06（`e2e/legal.spec.ts`、PR #27 の CI。2 プロジェクト） | 1（ID の数。実行は 4 件: 2 件のテストが 2 つのプロジェクトで動く） | 1 | 0 | 0 |
 
 - 件数はテストの数（`it.each` の行を 1 件と数える）。ログインの機能（`docs/test/ut-report-auth.md`）のテストも同じ実行に含む。
 - ファイルごとのテストの数: Worker は `api-matrix.test.ts` 120、`routes/spots.test.ts` 87、`app.test.ts` 66、`routes/catches.test.ts` 64、`auth/routes.test.ts` 55、`routes/me.test.ts` 46、`routes/admin.test.ts` 37、`middleware/body-limit.test.ts` 28、`auth/hooks.test.ts` 21、`auth/log.test.ts` 19、`routes/reports.test.ts` 19、`lib/json-body.test.ts` 16、`lib/ids.test.ts` 14、`auth/allowlist.test.ts` 13、`lib/cursor.test.ts` 13、`middleware/write-origin.test.ts` 13、`db/schema.test.ts` 12、`lib/rate-limit.test.ts` 9、`lib/spot-diff.test.ts` 7、`lib/viewer.test.ts` 4、`index.test.ts` 3、`auth/config.test.ts` 2、`middleware/admin.test.ts` 2、`scheduled.test.ts` 2。画面・共通は `src/api.test.ts` 107、`shared/validation/spot.test.ts` 92、`src/App.test.tsx` 58、`shared/validation/display-name.test.ts` 46、`shared/validation/sns-url.test.ts` 44、`shared/validation/text-field.test.ts` 44、`shared/date.test.ts` 32、`shared/validation/catch.test.ts` 28、`shared/validation/fields.test.ts` 24、`src/pages/SpotDetailPage.test.tsx` 23、`shared/validation/report.test.ts` 21、`src/components/ReportDialog.test.tsx` 21、`src/pages/WelcomePage.test.tsx` 21、`src/map/pointer.test.ts` 19、`src/pages/SpotEditPage.test.tsx` 19、`src/map/spot-features.test.ts` 18、`src/pages/CatchNewPage.test.tsx` 18、`src/auth/AuthProvider.test.tsx` 16、`src/hooks/usePagedList.test.tsx` 15、`src/pages/TimelinePage.test.tsx` 15、`src/pages/SpotNewPage.test.tsx` 14、`src/pages/MapPage.test.tsx` 13、`src/pages/LegalPages.test.tsx` 12、`src/components/CatchCard.test.tsx` 11、`src/pages/AdminReportsPage.test.tsx` 11、`shared/text.test.ts` 10、`src/auth/RequireAuth.test.tsx` 10、`src/components/Header.test.tsx` 10、`src/components/VisibilityToggle.test.tsx` 10、`src/i18n/index.test.ts` 8、`src/pages/LoginPage.test.tsx` 8、`src/components/SpotInfoView.test.tsx` 7、`src/map/config.test.ts` 6、`shared/auth.test.ts` 3、`shared/domain.test.ts` 3、`src/i18n/labels.test.ts` 3、`src/dialogs.test.ts` 2、`src/main.test.tsx` 2、`src/App.map.test.tsx` 1、`src/navigation.test.ts` 1。Worker のテストは F7・F10 で変わっていない（`worker/` の変更なし）。
@@ -136,14 +136,14 @@ istanbul 方式。「All files」の行（`coverage/*/coverage-summary.json` の
 | E2E-FT-03 | FR-014, NFR-007 | E2E | features.md §6.3 の E2E-FT-03 の行 | 同じ行のとおり | 合格（PR #30 の CI） | `apps/web/e2e/map.spec.ts`（F7） |
 | E2E-FT-04 | FR-026 | E2E | features.md §6.3 の E2E-FT-04 の行 | 同じ行のとおり | 合格（PR #30 の CI） | `apps/web/e2e/spot-detail.spec.ts`（F8） |
 | E2E-FT-05 | FR-013 | E2E | features.md §6.3 の E2E-FT-05 の行 | 同じ行のとおり | 合格（PR #30 の CI） | `apps/web/e2e/timeline.spec.ts`（F6） |
-| E2E-FT-06 | FR-042 | E2E | features.md §6.3 の E2E-FT-06 の行 | 同じ行のとおり | 保留（PR #27 の CI で確認） | `apps/web/e2e/legal.spec.ts`（F10） |
+| E2E-FT-06 | FR-042 | E2E | features.md §6.3 の E2E-FT-06 の行 | 同じ行のとおり | 合格（PR #27 の CI） | `apps/web/e2e/legal.spec.ts`（F10） |
 | E2E-FT-07 | FR-014 | E2E | features.md §6.3 の E2E-FT-07 の行 | 同じ行のとおり | 合格（PR #30 の CI） | `apps/web/e2e/map.spec.ts`（F7） |
 | E2E-FT-08 | FR-014 | E2E | features.md §6.3 の E2E-FT-08 の行 | 同じ行のとおり | 合格（PR #30 の CI） | `apps/web/e2e/map.spec.ts`（F7） |
 | E2E-FT-09 | FR-014, NFR-007 | E2E | features.md §6.3 の E2E-FT-09 の行 | 同じ行のとおり | 合格（PR #30 の CI） | `apps/web/e2e/map.spec.ts`（F7） |
 
 ## 4. 受入基準との対応（features.md §9.1）
 
-「main で確かめた」は、§3 の UT（と、書いてあるものは PR #30 の CI の E2E）がすべて合格していること。ログインした状態の E2E（U-05）とステージングの確認は、本書の外。
+「main で確かめた」は、§3 の UT（と、書いてあるものは PR #30・#27 の CI の E2E）がすべて合格していること。ログインした状態の E2E（U-05）とステージングの確認は、本書の外。
 
 | 要件 ID | 受入基準（要件定義書） | main で確かめた UT・E2E | 本書の外に残るもの |
 |---|---|---|---|
@@ -162,7 +162,7 @@ istanbul 方式。「All files」の行（`coverage/*/coverage-summary.json` の
 | FR-026 | SNS の値の横に「SNS の情報」と元の投稿へのリンク。新しいタブで開く | UT-FT-027・130、E2E-FT-04（PR #30 の CI） | U-05 の E2E（E2E-FT-04 は API の偽物で動かした） |
 | FR-030 | 通報すると運営者が一覧で確認できる | UT-FT-060〜063・140・143 | ― |
 | FR-032 | 非表示にした投稿は、運営者以外の画面にも API にも出ない | UT-FT-023・025・046・064〜066（F9 で API-020・021・023・030・032・034 の確かめを足した）・141〜143 | U-05 の E2E |
-| FR-042 | ログイン画面からリンクで開ける。文面は指示者が確認する | UT-FT-150。文面は J-2 で指示者が承認（2026-12-28 15:35 マニラ時間。features.md §10.3） | E2E-FT-06（PR #27 の CI。PM が転記） |
+| FR-042 | ログイン画面からリンクで開ける。文面は指示者が確認する | UT-FT-150、E2E-FT-06（PR #27 の CI）。文面は J-2 で指示者が承認（2026-12-28 15:35 マニラ時間。features.md §10.3） | ― |
 | FR-043 | 画面の文言がコードに直接書かれていない | `pnpm lint`（#31 の `JSXText` の禁止）が成功、UT-FT-108 | 属性の文字はレビュー |
 | NFR-001 | タイムライン 3 秒以内（LCP）。CPU 10ms | UT-FT-007、UT-FT-115（`/map` の `lazy`。`App.map.test.tsx`） | LCP と CPU はステージング |
 | NFR-002 | (1) ログインなしで全 API が 401 (2) 他人の釣果の削除が 403 (3) 運営者の API が 403 (4) 運営者以外への応答に通報者の名前がない。入力はサーバーで検証 | (1) UT-FT-010・011 (2) UT-FT-049 (3) UT-FT-015 (4) UT-FT-024・045・062。入力: UT-FT-021・028・041・061・066。画面でも運営者の画面を出さない（UT-FT-143 の `RequireAdmin`） | ― |
