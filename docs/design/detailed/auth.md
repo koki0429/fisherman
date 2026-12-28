@@ -8,6 +8,7 @@
 | 0.4 | 2026-12-27 | Claude（設計担当） | 未承認 | レビュー（2026-12-27、3 回目）の指摘 7 件（Major 1・Minor 6）を反映（§11 の 22〜28）。`write-origin.ts` を直接呼ぶ UT-AU-058（PR-3）と、`AuthProvider` の UT-AU-125（PR-5）を追加。`AuthProvider` は自分からは `/api/me` を読まないと決めた。`src/api.ts` の共通の関数 `request` と `handleApiError` の置き場所を決めた。PR-5 で既存の `main.test.tsx` を改める |
 | 0.5 | 2026-12-27 | Claude（設計担当） | 未承認 | レビュー（2026-12-27、4 回目）の指摘 5 件（Major 1・Minor 4）を反映（§11 の 29〜33）。CI の E2E の前に `.dev.vars.example` を `.dev.vars` に写す手順（§2.1 #34・#38・#39）、予期しない例外を 500 `internal` にする `app.onError`（#15・§3.3・§5）と UT-AU-059（PR-4）、知らないパスの文言 `notFound`（§4.6・§4.7）を追加。UT-AU-118 の履歴の積み方と、UT の `BETTER_AUTH_URL` を https のダミーで上書きすること（#35）を決めた |
 | 0.6 | 2026-12-27 | Claude（PM） | 未承認 | レビュー（2026-12-27、5 回目・6 回目）の指摘 6 件（Major 1・Minor 5）を反映（§11 の 34〜39）。6 回目で通過基準（Critical・Major 0 件）を満たした。UT-AU-059 の期待値を B-19 に合わせ、dev の手順にも `.dev.vars` の写しを足し、秘密の値の長さを C-02 に足した |
+| 0.7 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-3 で、入れた better-auth 1.7.32 の型定義と中身で C-02 を照合した結果を §10.1.1 に足した（書き方の違い・書き足し 4 点と、PM の判断が要る 2 点） |
 
 - 対応要件: FR-001（Google ログイン）、FR-002（許可アドレスの制限）、FR-003（許可アドレスの管理。毎回のリクエストでの判定だけ）、FR-004（初回の同意と表示名）、FR-005（ログアウト）、NFR-002（認証の順番・Cookie・入力の検証）、NFR-005（保存しない個人情報）、HNS-043 (5)(6)
 - 対応基本設計: `docs/design/basic-design.md` 版 1.0（承認済み）の §1.3・§1.4・§3.1〜3.2・§4.1〜4.3・§5・§6・§7.2・§8・§11（U-01 = A、U-06、U-10、C-02）、`docs/decisions/ADR-0003-authentication.md`
@@ -644,6 +645,26 @@ sequenceDiagram
 | C-12 | `@cloudflare/vitest-plugin` で `scheduled` を UT から呼ぶ書き方 | §7 に代わりの方法を書いた |
 | C-13 | `react-router` と `better-auth` の最新の版とライセンス | §8 |
 | C-14 | `drizzle-orm/sqlite-core` の `getTableConfig` の戻り値の形（`foreignKeys` の `reference()`、`indexes`、一意の索引・制約の持ち方）と、それで `references` のコールバックと `(t) => [...]` が呼ばれるか | §7・UT-AU-053。呼ばれない版なら、同じ照合ができる別の公開の関数に替える（除外の設定は入れない） |
+
+#### 10.1.1 C-02 の照合結果（PR-3、better-auth 1.7.32。型定義と `node_modules` の中身、UT で確かめた）
+
+| 項目 | 結果 | 本書との違い・扱い |
+|---|---|---|
+| B-01〜B-04・B-06・B-08〜B-14・B-16〜B-19 の項目名 | 想定の名前のまま使える（`advanced.ipAddress.disableIpTracking`・`useSecureCookies`・`defaultCookieAttributes`・`cookiePrefix`、`account.updateAccountOnSignIn`・`accountLinking.enabled`、`onAPIError.errorURL`、`rateLimit.enabled`、`telemetry.enabled`、`logger`（`{ level, log(level, message, ...args) }`）） | なし |
+| B-05 Google の範囲 | 既定は `email`・`profile`・`openid`（認識どおり）。`disableDefaultScope: true` と `scope` で `openid email` だけになる（UT-AU-012）。既定で `include_granted_scopes=true` も付くので、`includeGrantedScopes: false` を足した | 書き足し（範囲を広げない側） |
+| B-07 `mapProfileToUser` | 型の上で `image` に `null` を返せないので `image: undefined` を返す（Google の `picture` を上書きして消す。列は NULL。フックでも null にする） | 書き方だけ違う。結果は同じ（UT-AU-013） |
+| B-15 ID | `advanced.database.generateId: "uuid"`（中で `crypto.randomUUID()`）。関数は書かない | 書き方だけ違う。結果は同じ |
+| §2.6 ID トークンのログイン | 本文の置き換えに加え、`google.disableIdTokenSignIn: true` で Better Auth の側でも閉じた | 書き足し（二重の守り） |
+| フックの引数と戻り値 | 戻り値は `boolean`・`void`・`{ data }` のどれか。`{ data }` は元の値に重ねて保存、`false` で保存を止める。引数の optional の項目は `undefined` も取りうるので、`hooks.ts` の型に `undefined` を足した。`false` のとき、利用者は `/not-invited?error=unable_to_create_user`、セッションは `/not-invited?error=unable_to_create_session` に移る（500 にならない。UT-AU-017〜019） | 型だけ直した |
+| `verification` | 戻り（API-002）で state を読んだときに行を消す（成功でも失敗でも）。UT-AU-022 で 0 行 | なし |
+| ID トークンの署名 | 戻りでは、トークンの交換で受け取った ID トークンを、署名を確かめずに読む。UT の偽物は署名なしの JWT でよい（公開鍵の取得は起きない） | なし |
+| API-001 の応答 | 200 `{ url, redirect: true }`。`Location` ヘッダーも付く | なし |
+| 秘密の値 | 拒否しない。32 文字未満か乱雑さが低いと warn を出す（`level: "error"` なので出ない。テストの実行中は確かめ自体をしない）。`x` を 32 個のダミーで動く | なし |
+| D1 との組み合わせ | `drizzleAdapter(drizzle(env.DB), { provider: "sqlite", schema })`。トランザクションは既定で使わない（D1 で使えないため、そのままにした） | なし |
+| `getSession` | `returnHeaders: true` で応答のヘッダーを受け取れる。D1 のエラーでは `INTERNAL_SERVER_ERROR` の `APIError` を外に投げる（中で受け止めない） | PR-4 で UT で確かめる |
+| API-003 | ログインなしは 200 `{ success: true }`。**期限切れのセッションでは、Cookie のトークンの行を消して 200**（本人の期限切れの行だけ） | UT-AU-046 の「行は変わらない」と違う。PM の判断待ち（UT は実際の動きで書いた） |
+| P-4 | `account.storeStateStrategy: "cookie"` がある（ログインの途中の値を暗号化した Cookie に持ち、`verification` に書かない） | PM の判断待ち（本書は既定の DB のまま） |
+| C-06 | `pnpm build` の Worker の JS は gzip で約 0.4MB（3MB の内側） | なし |
 
 ### 10.2 未解決の問題（PM の判断）
 
