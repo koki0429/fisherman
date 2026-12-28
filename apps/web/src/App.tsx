@@ -7,6 +7,9 @@ import { CatchNewPage } from "./pages/CatchNewPage";
 import { PrivacyPage, TermsPage } from "./pages/LegalPages";
 import { LoginPage } from "./pages/LoginPage";
 import { NotInvitedPage } from "./pages/NotInvitedPage";
+import { SpotDetailPage } from "./pages/SpotDetailPage";
+import { SpotEditPage } from "./pages/SpotEditPage";
+import { SpotNewPage } from "./pages/SpotNewPage";
 import { TimelinePage } from "./pages/TimelinePage";
 import { WelcomePage } from "./pages/WelcomePage";
 
@@ -20,6 +23,12 @@ function NotFound() {
 function CatchNewRoute() {
   const { search } = useLocation();
   return <CatchNewPage key={search} />;
+}
+
+// SCR-08 も ?lat=&lng= が変わったら作り直す（位置の初めの値は、開いたときの ?lat=&lng= から作るため）
+function SpotNewRoute() {
+  const { search } = useLocation();
+  return <SpotNewPage key={search} />;
 }
 
 // ログインが必要な画面の共通の枠。門番（RequireAuth）を通ったあとにだけ、ヘッダーと中身を出す
@@ -60,6 +69,10 @@ export function App() {
             <Route index element={<TimelinePage />} />
             {/* SCR-06 釣果の投稿（?spotId= で釣り場を選んだ状態） */}
             <Route path="/catches/new" element={<CatchNewRoute />} />
+            {/* SCR-08 釣り場の登録（?lat=&lng=）・SCR-07 釣り場の詳細・SCR-09 釣り場の情報の編集（F8） */}
+            <Route path="/spots/new" element={<SpotNewRoute />} />
+            <Route path="/spots/:id" element={<SpotDetailPage />} />
+            <Route path="/spots/:id/edit" element={<SpotEditPage />} />
             <Route path="*" element={<NotFound />} />
           </Route>
         </Route>
