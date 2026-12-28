@@ -9,6 +9,7 @@ import type {
 } from "../../shared/api";
 import { manilaToday } from "../../shared/date";
 import { SPOT_CHANGE_FIELDS } from "../../shared/domain";
+import { MAX_SPOT_VERSION } from "../../shared/validation/spot";
 import { apiRequest, resetAuthTables, signIn } from "../../test/auth-helpers";
 import {
   beforeBatchDb,
@@ -35,9 +36,11 @@ const OTHER = "other@example.com";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MISSING_ID = "0b6f5c1e-8a2d-4c3b-9e7f-1a2b3c4d5e6f";
 
-const today = manilaToday(new Date());
-const yesterday = manilaToday(new Date(Date.now() - DAY_MS));
-const tomorrow = manilaToday(new Date(Date.now() + DAY_MS));
+// フィリピン時間の今日・昨日・明日。モジュールを読むときに 1 回だけ作ると、テストの途中で 0 時をまたいだときに
+// サーバーの今日とずれるので、各テストの前（beforeEach）に作り直す。テストの組み立て（describe の中）では使わない
+let today = "";
+let yesterday = "";
+let tomorrow = "";
 
 interface Login {
   cookie: string;
@@ -182,16 +185,22 @@ async function patchTwelve(cookie: string, id: string, version?: number, testEnv
 }
 
 // 料金の 5 項目を変える（未確認 → 有料・メモ・看板・補足・確認日）
-const FIVE_FEE_FIELDS = {
-  status: "paid",
-  note: "100 PHP",
-  source: "sign",
-  sourceNote: "入口",
-  sourceUrl: null,
-  checkedOn: today,
-};
+function fiveFeeFields() {
+  return {
+    status: "paid",
+    note: "100 PHP",
+    source: "sign",
+    sourceNote: "入口",
+    sourceUrl: null,
+    checkedOn: today,
+  };
+}
 
 beforeEach(async () => {
+  const now = Date.now();
+  today = manilaToday(new Date(now));
+  yesterday = manilaToday(new Date(now - DAY_MS));
+  tomorrow = manilaToday(new Date(now + DAY_MS));
   await resetFeatureTables();
   await resetAuthTables();
 });
@@ -601,29 +610,30 @@ describe("UT-FT-026〜033: API-033 PATCH /api/spots/:id", () => {
   });
 
   const paid = { status: "paid", note: null, source: "sign", sourceNote: null, sourceUrl: null };
-  const sns = { ...paid, source: "sns", checkedOn: today };
+  // checkedOn の today は、テストの中で build を呼ぶときに読む
+  const sns = () => ({ ...paid, source: "sns", checkedOn: today });
   const invalid: [string, (version: number) => unknown][] = [
     ["paid で情報源なし", (v) => updateBody(v, { ...paid, source: null, checkedOn: today })],
     ["paid で確認日なし", (v) => updateBody(v, { ...paid, checkedOn: null })],
-    ["sns で URL なし", (v) => updateBody(v, sns)],
-    ["URL が http://", (v) => updateBody(v, { ...sns, sourceUrl: "http://facebook.com/x" })],
-    ["URL が javascript:", (v) => updateBody(v, { ...sns, sourceUrl: "javascript:alert(1)" })],
+    ["sns で URL なし", (v) => updateBody(v, sns())],
+    ["URL が http://", (v) => updateBody(v, { ...sns(), sourceUrl: "http://facebook.com/x" })],
+    ["URL が javascript:", (v) => updateBody(v, { ...sns(), sourceUrl: "javascript:alert(1)" })],
     [
       "URL が evil-facebook.com",
-      (v) => updateBody(v, { ...sns, sourceUrl: "https://evil-facebook.com/x" }),
+      (v) => updateBody(v, { ...sns(), sourceUrl: "https://evil-facebook.com/x" }),
     ],
     [
       "URL が facebook.com.（末尾に点）",
-      (v) => updateBody(v, { ...sns, sourceUrl: "https://facebook.com./x" }),
+      (v) => updateBody(v, { ...sns(), sourceUrl: "https://facebook.com./x" }),
     ],
     [
       "URL にユーザー名",
-      (v) => updateBody(v, { ...sns, sourceUrl: "https://name@facebook.com/x" }),
+      (v) => updateBody(v, { ...sns(), sourceUrl: "https://name@facebook.com/x" }),
     ],
-    ["URL にポート", (v) => updateBody(v, { ...sns, sourceUrl: "https://facebook.com:8443/x" })],
+    ["URL にポート", (v) => updateBody(v, { ...sns(), sourceUrl: "https://facebook.com:8443/x" })],
     [
       "URL が正規化で 501 バイト",
-      (v) => updateBody(v, { ...sns, sourceUrl: `https://facebook.com/${"a".repeat(480)}` }),
+      (v) => updateBody(v, { ...sns(), sourceUrl: `https://facebook.com/${"a".repeat(480)}` }),
     ],
     [
       "sign で URL あり",
@@ -649,6 +659,15 @@ describe("UT-FT-026〜033: API-033 PATCH /api/spots/:id", () => {
     ["確認日が 2026-1-1", (v) => updateBody(v, { ...paid, checkedOn: "2026-1-1" })],
     ["備考 101 文字", (v) => updateBody(v, UNKNOWN_INFO, UNKNOWN_INFO, "あ".repeat(101))],
     ["version が文字", (v) => ({ ...updateBody(v), version: String(v) })],
+    // 値を変える本文で送る（変わる項目が 0 だと、規則がなくても 200 changed: 0 になり、batch まで進まない）
+    [
+      "version が Number.MAX_SAFE_INTEGER（new Date が不正になる値）",
+      () => updateBody(Number.MAX_SAFE_INTEGER, fiveFeeFields()),
+    ],
+    [
+      "version が 8.64e15（version + 1 が Date の範囲の外）",
+      () => updateBody(8.64e15, fiveFeeFields()),
+    ],
     ["fee がない", (v) => ({ version: v, fishing: UNKNOWN_INFO, note: null })],
     ["本文が配列", () => "[1]"],
     ["本文が読めない JSON", () => "{"],
@@ -668,6 +687,18 @@ describe("UT-FT-026〜033: API-033 PATCH /api/spots/:id", () => {
       expect(await featureRowsSnapshot()).toEqual(before);
     },
   );
+
+  it("UT-FT-029: version が上限（8.64e15 − 1）は規則を通り、今の version と違うので 409 conflict。何も変わらない", async () => {
+    const { cookie } = await loginMember();
+    const id = await insertSpot();
+    const before = await featureRowsSnapshot();
+
+    const response = await patchSpot(cookie, id, updateBody(MAX_SPOT_VERSION, fiveFeeFields()));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ status: "error", code: "conflict" });
+    expect(await featureRowsSnapshot()).toEqual(before);
+  });
 
   it("UT-FT-029: URL ちょうど 500 バイト・確認日が今日・メモ 100 文字・内容 200 文字（改行入り）・補足 50 文字は 200", async () => {
     const { cookie } = await loginMember();
@@ -786,7 +817,7 @@ describe("UT-FT-026〜033: API-033 PATCH /api/spots/:id", () => {
     const { cookie, userId } = await loginMember();
     const id = await insertSpot();
     const stale = await versionOf(id);
-    const ok = await patchSpot(cookie, id, updateBody(stale, FIVE_FEE_FIELDS));
+    const ok = await patchSpot(cookie, id, updateBody(stale, fiveFeeFields()));
     expect(ok.status).toBe(200);
     const before = await featureRowsSnapshot();
 
@@ -813,7 +844,7 @@ describe("UT-FT-026〜033: API-033 PATCH /api/spots/:id", () => {
     };
     const version = await versionOf(id);
 
-    const response = await patchSpot(cookie, id, updateBody(version, FIVE_FEE_FIELDS), hookEnv);
+    const response = await patchSpot(cookie, id, updateBody(version, fiveFeeFields()), hookEnv);
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ status: "error", code: "conflict" });
@@ -834,7 +865,7 @@ describe("UT-FT-026〜033: API-033 PATCH /api/spots/:id", () => {
     const before = await featureRowsSnapshot();
 
     for (const target of [id, MISSING_ID, "abc"]) {
-      const response = await patchSpot(cookie, target, updateBody(version, FIVE_FEE_FIELDS));
+      const response = await patchSpot(cookie, target, updateBody(version, fiveFeeFields()));
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ status: "error", code: "not_found" });
     }
@@ -849,7 +880,7 @@ describe("UT-FT-026〜033: API-033 PATCH /api/spots/:id", () => {
     const response = await patchSpot(
       admin.cookie,
       id,
-      updateBody(await versionOf(id), FIVE_FEE_FIELDS),
+      updateBody(await versionOf(id), fiveFeeFields()),
     );
 
     expect(response.status).toBe(200);
@@ -1067,30 +1098,34 @@ describe("UT-FT-036: batch が D1 の中で失敗すると、全部が戻る（C
     const { cookie, userId } = await loginMember();
     const id = await insertSpot();
     await setRateLimit(userId, today, 3);
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const version = await versionOf(id);
     const before = await featureRowsSnapshot();
 
     const response = await withAbortTrigger("spot", "UPDATE", () =>
-      patchSpot(cookie, id, updateBody(version, FIVE_FEE_FIELDS)),
+      patchSpot(cookie, id, updateBody(version, fiveFeeFields())),
     );
 
     expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ status: "error", code: "internal" });
+    expect(consoleError.mock.calls).toEqual([["unexpected error"]]);
     expect(await featureRowsSnapshot()).toEqual(before);
   });
 
   it("③ API-033 で最後の rate_limit の INSERT（今日の行がない）が失敗すると 500。履歴も値も戻る", async () => {
     const { cookie } = await loginMember();
     const id = await insertSpot();
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const version = await versionOf(id);
     const before = await featureRowsSnapshot();
 
     const response = await withAbortTrigger("rate_limit", "INSERT", () =>
-      patchSpot(cookie, id, updateBody(version, FIVE_FEE_FIELDS)),
+      patchSpot(cookie, id, updateBody(version, fiveFeeFields())),
     );
 
     expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ status: "error", code: "internal" });
+    expect(consoleError.mock.calls).toEqual([["unexpected error"]]);
     expect(await featureRowsSnapshot()).toEqual(before);
   });
 });
@@ -1226,7 +1261,7 @@ describe("UT-FT-019: 同時の保存でも上限を超えない（U-12・C-F05�
     const hookEnv: Env = {
       ...env,
       DB: beforeBatchDb(env.DB, async () => {
-        second = await patchSpot(cookie, spotB, updateBody(versionB, FIVE_FEE_FIELDS));
+        second = await patchSpot(cookie, spotB, updateBody(versionB, fiveFeeFields()));
       }),
     };
 
