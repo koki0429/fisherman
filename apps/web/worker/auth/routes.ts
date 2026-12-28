@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { AUTH_CALLBACK_PATH, AUTH_ERROR_PATH } from "../../shared/auth";
 import { errorResponse } from "../errors";
+import { limitBody } from "../middleware/body-limit";
 import { checkWriteOrigin } from "../middleware/write-origin";
 import { getAuth } from "./config";
 
@@ -22,8 +23,8 @@ function isGoogleSignInBody(body: unknown): boolean {
 
 export const authRoutes = new Hono<{ Bindings: Env }>();
 
-// API-001: 書き込みの元の確認 → 本文の確認 → 決まった本文に置き換えて渡す
-authRoutes.post("/sign-in/social", checkWriteOrigin, async (c) => {
+// API-001: 書き込みの元の確認 → 本文の大きさ（413。§4.8）→ 本文の確認 → 決まった本文に置き換えて渡す
+authRoutes.post("/sign-in/social", checkWriteOrigin, limitBody, async (c) => {
   let body: unknown;
   try {
     body = await c.req.json();
@@ -43,8 +44,8 @@ authRoutes.post("/sign-in/social", checkWriteOrigin, async (c) => {
 // API-002: Google からの戻り。そのまま渡す
 authRoutes.get("/callback/google", (c) => getAuth(c.env).handler(c.req.raw));
 
-// API-003: 書き込みの元の確認 → そのまま渡す
-authRoutes.post("/sign-out", checkWriteOrigin, (c) => getAuth(c.env).handler(c.req.raw));
+// API-003: 書き込みの元の確認 → 本文の大きさ（413。§4.8）→ そのまま渡す
+authRoutes.post("/sign-out", checkWriteOrigin, limitBody, (c) => getAuth(c.env).handler(c.req.raw));
 
 // ほかのすべては 404（親の 404 まで落とさない。§2.6）
 authRoutes.all("*", (c) => errorResponse(c, 404, "not_found"));

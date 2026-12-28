@@ -7,14 +7,14 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "./index";
 
-describe("worker entry", () => {
-  it("routes /api requests to the Hono app", async () => {
+describe("UT-AU-052: worker entry", () => {
+  it("/api の要求を Hono のアプリに渡す（ログインなしの /api/health は 401）", async () => {
     const ctx = createExecutionContext();
     const response = await worker.fetch(new Request("http://example.com/api/health"), env, ctx);
     await waitOnExecutionContext(ctx);
 
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ status: "ok" });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ status: "error", code: "unauthorized" });
   });
 });
 

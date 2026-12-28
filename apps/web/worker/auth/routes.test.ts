@@ -401,8 +401,8 @@ describe("UT-AU-026: API-001 に送られた余分な項目は Better Auth に�
   });
 });
 
-describe("UT-AU-035: Cache-Control: no-store（/api/auth/* の分と既存の API）", () => {
-  it("API-001〜003 の応答と、/api/auth/* の 400・403・404・415、既存の 200・404", async () => {
+describe("UT-AU-035: Cache-Control: no-store（/api/auth/* の分。ほかの API の分は worker/app.test.ts）", () => {
+  it("API-001〜003 の応答と、/api/auth/* の 400・403・404・415、ログインなしの /api/* の 401", async () => {
     const { start, callback, cookie } = await signIn(env, MEMBER);
     const signOut = await app.request(
       "/api/auth/sign-out",
@@ -430,7 +430,7 @@ describe("UT-AU-035: Cache-Control: no-store（/api/auth/* の分と既存の AP
     ];
 
     expect(responses.map((response) => response.status)).toEqual([
-      200, 302, 200, 400, 403, 404, 415, 200, 404,
+      200, 302, 200, 400, 403, 404, 415, 401, 401,
     ]);
     for (const response of responses) {
       expect(response.headers.get("Cache-Control")).toBe("no-store");

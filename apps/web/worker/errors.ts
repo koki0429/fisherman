@@ -7,3 +7,10 @@ import type { ErrorCode, ErrorResponse } from "../shared/api";
 export function errorResponse(c: Context, status: ContentfulStatusCode, code: ErrorCode): Response {
   return c.json<ErrorResponse>({ status: "error", code }, status);
 }
+
+// 各ルートで受け止めていない例外（① の getSession が D1 のエラーで投げた例外など）を受ける（app.onError。§3.3 の 8）。
+// 500 internal を返す。ログは決まった文だけ（例外の本文・スタック・要求の URL・メールアドレスは出さない。HNS-043 (6)）。
+export function handleUnexpectedError(_error: Error, c: Context): Response {
+  console.error("unexpected error");
+  return errorResponse(c, 500, "internal");
+}

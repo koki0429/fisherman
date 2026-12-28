@@ -28,11 +28,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Node 22・pnpm 10。アプリは `apps/web`（画面 `src/`、API の Worker `worker/`、マイグレーション `migrations/`）。
 - install: `pnpm install`
-- dev: `docker compose up --build -V`（http://localhost:5173 、ローカル D1 はボリュームに保存）。Docker なしなら `pnpm db:migrate:local && pnpm dev`
+- 初回だけ: `cp apps/web/.dev.vars.example apps/web/.dev.vars`（ローカル用のダミーの秘密の値。ないと dev と E2E で `/api/*` がすべて 500 になる。`.dev.vars` はコミットしない）
+- dev: `docker compose up --build -V`（http://localhost:5173 、ローカル D1 はボリュームに保存）。Docker なしなら `pnpm db:migrate:local && pnpm dev`。どちらも先に上の `.dev.vars` を作る
 - lint / フォーマット確認 / 型チェック: `pnpm lint` / `pnpm format:check` / `pnpm typecheck`
 - test（UT とカバレッジ 100% の確認）: `pnpm test`
 - 単一テストの実行: `pnpm --filter @fisherman/web exec vitest run --config vitest.client.config.ts src/App.test.tsx`（API は `vitest.worker.config.ts` と `worker/…test.ts`）
-- E2E: `pnpm test:e2e`（初回は `pnpm --filter @fisherman/web exec playwright install chromium`）
+- E2E: `pnpm test:e2e`（初回は `pnpm --filter @fisherman/web exec playwright install chromium`。先に上の `.dev.vars` を作る）
 - build: `pnpm build`
 - マイグレーション: スキーマ変更後に `pnpm db:generate`、ローカルへの適用は `pnpm db:migrate:local`
 - deploy: 未設定（Cloudflare アカウントと API トークンが必要。FND-011）
