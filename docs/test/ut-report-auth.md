@@ -3,9 +3,10 @@
 | 版 | 日付 | 作成 | 承認 | 変更内容 |
 |---|---|---|---|---|
 | 0.1 | 2026-12-28 | Claude（実装担当） | 未承認 | 初版（PR-6 `feat/FR-004-welcome` の時点。PR-1〜6 の UT をまとめた） |
+| 0.2 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-6 のレビューの指摘の反映（auth.md 版 0.13）のあとの件数とカバレッジに直した。§3 の UT-AU-121 のエビデンスを「PR-4・6」に直した |
 
-- 対象: 詳細設計 `docs/design/detailed/auth.md` 版 0.12 の §6（UT-AU-001〜060・101〜127、E2E-AU-01〜03）
-- 対象コミット: ブランチ `feat/FR-004-welcome` の「feat: はじめての設定の画面 (FR-004)」（親は `1b3164b`）。本書は同じコミットに入るので、ハッシュは本書に書けない。**PR を作ったあと、PM が下の「CI の実行 URL」とあわせて転記する**
+- 対象: 詳細設計 `docs/design/detailed/auth.md` 版 0.13 の §6（UT-AU-001〜060・101〜127、E2E-AU-01〜03）
+- 対象コミット: ブランチ `feat/FR-004-welcome` の「fix: レビューの指摘を反映する (FR-004)」（「feat: はじめての設定の画面 (FR-004)」`edf5f6b` に main を取り込んだあとの修正）。本書は同じコミットに入るので、ハッシュは本書に書けない。**PR を作ったあと、PM が下の「CI の実行 URL」とあわせて転記する**
 - 実施日 / 実施者: 2026-12-28 / Claude（実装担当。ローカル）
 - 実行コマンド: リポジトリの直下で `pnpm test`（`pnpm run test:worker && pnpm run test:client`。どちらも `--coverage`）。あわせて `pnpm lint`・`pnpm format:check`・`pnpm typecheck`・`pnpm build` が成功
 - CI の実行 URL: （未転記。PR の CI が成功したら PM が転記する）
@@ -16,12 +17,12 @@
 | 区分 | 件数（テストの数） | 合格 | 不合格 | 保留 |
 |---|---|---|---|---|
 | Worker の UT（`vitest.worker.config.ts`、11 ファイル） | 232 | 232 | 0 | 0 |
-| 画面・共通の UT（`vitest.client.config.ts`、14 ファイル） | 175 | 175 | 0 | 0 |
-| 合計（UT） | 407 | 407 | 0 | 0 |
+| 画面・共通の UT（`vitest.client.config.ts`、14 ファイル） | 176 | 176 | 0 | 0 |
+| 合計（UT） | 408 | 408 | 0 | 0 |
 | E2E（`e2e/smoke.spec.ts`） | 5 | ― | ― | 5（CI で確認） |
 
 - 設計の UT の ID は 87 個（UT-AU-001〜060・101〜127）。1 つの ID が複数のテスト（`it.each` の行など）になるので、件数はテストの数で数えた。ログインの機能より前からあるテスト（i18n など）も含む。
-- ファイルごとのテストの数（`--reporter=json` で数えた）: Worker は `app.test.ts` 54、`auth/routes.test.ts` 55、`routes/me.test.ts` 46、`auth/hooks.test.ts` 21、`auth/log.test.ts` 19、`auth/allowlist.test.ts` 13、`middleware/write-origin.test.ts` 13、`db/schema.test.ts` 4、`index.test.ts` 3、`scheduled.test.ts` 2、`auth/config.test.ts` 2。画面・共通は `shared/validation/display-name.test.ts` 46、`src/api.test.ts` 28、`src/App.test.tsx` 27、`src/pages/WelcomePage.test.tsx` 20、`src/auth/AuthProvider.test.tsx` 16、`src/pages/LoginPage.test.tsx` 8、`src/auth/RequireAuth.test.tsx` 7、`src/components/Header.test.tsx` 6、`shared/text.test.ts` 5、`shared/auth.test.ts` 3、`src/i18n/index.test.ts` 3、`src/pages/HomePage.test.tsx` 3、`src/main.test.tsx` 2、`src/navigation.test.ts` 1。
+- ファイルごとのテストの数（`--reporter=json` で数えた）: Worker は `app.test.ts` 54、`auth/routes.test.ts` 55、`routes/me.test.ts` 46、`auth/hooks.test.ts` 21、`auth/log.test.ts` 19、`auth/allowlist.test.ts` 13、`middleware/write-origin.test.ts` 13、`db/schema.test.ts` 4、`index.test.ts` 3、`scheduled.test.ts` 2、`auth/config.test.ts` 2。画面・共通は `shared/validation/display-name.test.ts` 46、`src/api.test.ts` 28、`src/App.test.tsx` 27、`src/pages/WelcomePage.test.tsx` 21、`src/auth/AuthProvider.test.tsx` 16、`src/pages/LoginPage.test.tsx` 8、`src/auth/RequireAuth.test.tsx` 7、`src/components/Header.test.tsx` 6、`shared/text.test.ts` 5、`shared/auth.test.ts` 3、`src/i18n/index.test.ts` 3、`src/pages/HomePage.test.tsx` 3、`src/main.test.tsx` 2、`src/navigation.test.ts` 1。
 
 ## 2. カバレッジ（UT のみ）
 
@@ -29,10 +30,10 @@ istanbul 方式。「All files」の行（`coverage/*/coverage-summary.json` の
 
 | 指標 | Worker | 画面・共通 | 基準 |
 |---|---|---|---|
-| 行 | 100%（166/166） | 100%（207/207） | 100% |
-| 分岐 | 100%（74/74） | 100%（95/95） | 100% |
-| 関数 | 100%（50/50） | 100%（58/58） | 100% |
-| 文 | 100%（171/171） | 100%（207/207） | 100% |
+| 行 | 100%（166/166） | 100%（214/214） | 100% |
+| 分岐 | 100%（74/74） | 100%（101/101） | 100% |
+| 関数 | 100%（50/50） | 100%（59/59） | 100% |
+| 文 | 100%（171/171） | 100%（214/214） | 100% |
 
 - 対象外にしたのは、基本設計 §8 で承認された種類（CX-1〜5。auth.md §7）だけ。`istanbul ignore` は使っていない。
 - 未達: なし（`docs/test/coverage-exceptions.md` の CE の起票なし）。
@@ -123,7 +124,7 @@ istanbul 方式。「All files」の行（`coverage/*/coverage-summary.json` の
 | UT-AU-118 | FR-005 | 正常 | 対象: 戻るボタン。手順は auth.md §6 の UT-AU-118 の行 | auth.md §6 の UT-AU-118 の行のとおり | 合格 | `apps/web/src/App.test.tsx`（PR-5） |
 | UT-AU-119 | FR-001〜005 | 正常 | 対象: `App`。手順は auth.md §6 の UT-AU-119 の行 | auth.md §6 の UT-AU-119 の行のとおり | 合格 | `apps/web/src/App.test.tsx`（PR-6） |
 | UT-AU-120 | ― | 正常・異常 | 対象: `HomePage`（仮）。手順は auth.md §6 の UT-AU-120 の行 | auth.md §6 の UT-AU-120 の行のとおり | 合格 | `apps/web/src/pages/HomePage.test.tsx`（PR-5） |
-| UT-AU-121 | FR-004 | 異常・境界 | 対象: `display-name.ts`。手順は auth.md §6 の UT-AU-121 の行 | auth.md §6 の UT-AU-121 の行のとおり | 合格 | `apps/web/shared/validation/display-name.test.ts`（PR-4） |
+| UT-AU-121 | FR-004 | 異常・境界 | 対象: `display-name.ts`。手順は auth.md §6 の UT-AU-121 の行 | auth.md §6 の UT-AU-121 の行のとおり | 合格 | `apps/web/shared/validation/display-name.test.ts`（PR-4・6） |
 | UT-AU-122 | FR-001, FR-002 | 正常 | 対象: `shared/auth.ts`。手順は auth.md §6 の UT-AU-122 の行 | auth.md §6 の UT-AU-122 の行のとおり | 合格 | `apps/web/shared/auth.test.ts`（PR-3） |
 | UT-AU-123 | FR-005 | 正常・異常 | 対象: `src/api.ts`。手順は auth.md §6 の UT-AU-123 の行 | auth.md §6 の UT-AU-123 の行のとおり | 合格 | `apps/web/src/api.test.ts`（PR-5） |
 | UT-AU-124 | FR-001, FR-002, FR-005 | 正常・異常 | 対象: `App`・`main.tsx`。手順は auth.md §6 の UT-AU-124 の行 | auth.md §6 の UT-AU-124 の行のとおり | 合格 | `apps/web/src/main.test.tsx`（PR-5） |

@@ -47,8 +47,15 @@ export function App() {
           />
           {/* SCR-03。同意前の人が来る画面なので RequireOnboarding は付けない（同意済みなら / に移す） */}
           <Route path="/welcome" element={<WelcomePage />} />
-          {/* 知らないパスは RequireAuth だけ（§4.6 のルートの表） */}
-          <Route path="*" element={<NotFound />} />
+          {/* 知らないパスも、同意前なら /welcome に移す（基本設計 SCR-03「済むまでほかの画面に進めない」。§4.6 のルートの表） */}
+          <Route
+            path="*"
+            element={
+              <RequireOnboarding>
+                <NotFound />
+              </RequireOnboarding>
+            }
+          />
         </Route>
       </Routes>
     </AuthProvider>

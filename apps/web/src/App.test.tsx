@@ -160,11 +160,8 @@ describe("App routes", () => {
     expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
   });
 
-  it.each([
-    ["a member", memberMe],
-    ["before onboarding", onboardingMe],
-  ])("shows notFound for an unknown path to %s", async (_name, me) => {
-    stubApi([() => Response.json(me)]);
+  it("shows notFound for an unknown path to a member", async () => {
+    stubApi([() => Response.json(memberMe)]);
 
     renderApp(["/does-not-exist"]);
 
@@ -173,6 +170,17 @@ describe("App routes", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "ログアウト" })).toBeInTheDocument();
     expect(pathOf()).toBe("/does-not-exist");
+  });
+
+  // 同意前は、知らないパスでも SCR-03 に移す（§4.6。PR-6 で RequireOnboarding を付けた）
+  it("moves an unknown path to SCR-03 at /welcome before onboarding", async () => {
+    stubApi([() => Response.json(onboardingMe)]);
+
+    renderApp(["/does-not-exist"]);
+
+    expect(await screen.findByRole("heading", { name: "はじめての設定" })).toBeInTheDocument();
+    expect(pathOf()).toBe("/welcome");
+    expect(screen.queryByText("ページが見つかりません")).not.toBeInTheDocument();
   });
 
   it("moves an unknown path to /login when signed out", async () => {
@@ -243,7 +251,7 @@ describe("UT-AU-119: every path of the route table", () => {
     ["/", "onboarding", "welcome", "/welcome"],
     ["/", "member", "home", "/"],
     ["/does-not-exist", "signedOut", "login", "/login"],
-    ["/does-not-exist", "onboarding", "notFound", "/does-not-exist"],
+    ["/does-not-exist", "onboarding", "welcome", "/welcome"],
     ["/does-not-exist", "member", "notFound", "/does-not-exist"],
   ])("%s while %s shows %s at %s", async (path, state, expected, finalPath) => {
     stubApi([states[state]]);

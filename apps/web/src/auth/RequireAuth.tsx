@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate } from "react-router";
 import { t } from "../i18n";
@@ -13,6 +13,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const [checked, setChecked] = useState(false);
   // 再読み込みを押したあとかどうか。押したあとにまた接続できなかったら、ボタンにフォーカスを戻す
   const [retried, setRetried] = useState(false);
+  const errorId = `${useId()}-error`;
 
   useEffect(() => {
     // アンマウント後に終わっても、React は状態の更新を無視するだけなので後始末は不要
@@ -36,11 +37,15 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     return (
       <main>
         <h1>{t("appTitle")}</h1>
-        <p role="alert">{t("connectionError")}</p>
-        {/* 読み込み中はボタンが消えるので、出し直したときに autoFocus でフォーカスを戻す（最初の表示では奪わない） */}
+        <p id={errorId} role="alert">
+          {t("connectionError")}
+        </p>
+        {/* 読み込み中はボタンが消えるので、出し直したときに autoFocus でフォーカスを戻す（最初の表示では奪わない）。
+            ボタンは接続できなかったときだけ出るので、文言をいつもボタンの説明にする */}
         <button
           type="button"
           autoFocus={retried}
+          aria-describedby={errorId}
           onClick={() => {
             setRetried(true);
             void refresh();

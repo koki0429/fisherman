@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { SubmitEvent } from "react";
 import { Navigate, useNavigate } from "react-router";
 import { type DisplayNameError, validateDisplayName } from "../../shared/validation/display-name";
@@ -30,6 +30,16 @@ export function WelcomePage() {
   const inputId = `${id}-display-name`;
   const helpId = `${id}-help`;
   const errorId = `${id}-error`;
+  const submitErrorId = `${id}-submit-error`;
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    // 送ったあとの失敗（400・500・通信の失敗など）では、押せる状態に戻ったボタンにフォーカスを戻す
+    // （送っている間は押せなくしたため。§4.6）
+    if (submitError) {
+      buttonRef.current?.focus();
+    }
+  }, [submitError]);
 
   if (state.status === "member") {
     // 同意済みなら / に移す
@@ -120,10 +130,20 @@ export function WelcomePage() {
           </p>
         )}
         {/* 同意にチェックが入るまで押せない */}
-        <button type="submit" disabled={!agreed || pending}>
+        {/* 失敗したときだけ、文言をボタンの説明にする */}
+        <button
+          ref={buttonRef}
+          type="submit"
+          disabled={!agreed || pending}
+          aria-describedby={submitError ? submitErrorId : undefined}
+        >
           {t("welcomeSubmit")}
         </button>
-        {submitError && <p role="alert">{t(submitError)}</p>}
+        {submitError && (
+          <p id={submitErrorId} role="alert">
+            {t(submitError)}
+          </p>
+        )}
       </form>
     </>
   );

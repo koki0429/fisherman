@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -95,6 +95,26 @@ async function fillAndSubmit(user: ReturnType<typeof userEvent.setup>, name: str
   await user.click(submitButton());
 }
 
+// 送っている間に失敗させる。押せない間にフォーカスが外れた状態（ブラウザは押せなくなったボタンから
+// フォーカスを外すが、jsdom は外さない）を作ってから失敗させ、フォーカスが戻ることを確かめられるようにする
+async function submitAndFail(user: ReturnType<typeof userEvent.setup>, error: unknown) {
+  let reject!: (reason: unknown) => void;
+  const pending = new Promise<void>((_resolve, rej) => {
+    reject = rej;
+  });
+  mockedSubmit.mockReturnValueOnce(pending);
+  await fillAndSubmit(user, "太郎");
+  expect(submitButton()).toBeDisabled();
+  act(() => {
+    submitButton().blur();
+  });
+  expect(submitButton()).not.toHaveFocus();
+  await act(async () => {
+    reject(error);
+    await pending.catch(() => undefined);
+  });
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   mockedSubmit.mockReset();
@@ -118,6 +138,8 @@ describe("WelcomePage", () => {
     );
     expect(nameInput()).toHaveAttribute("aria-invalid", "false");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // 失敗する前は、ボタンに説明を付けない
+    expect(submitButton()).not.toHaveAttribute("aria-describedby");
   });
 
   // UT-AU-112
@@ -141,6 +163,26 @@ describe("WelcomePage", () => {
     // 送ったあとに /api/me を読み直す（表示のときの 1 回 + 読み直しの 1 回）
     expect(fetchFn).toHaveBeenCalledTimes(2);
     expect(fetchFn.mock.calls.map(([path]) => path)).toEqual(["/api/me", "/api/me"]);
+  });
+
+  it("does not send when Enter is pressed in the name field without the agreement", async () => {
+    const user = userEvent.setup();
+    mockedSubmit.mockResolvedValue(undefined);
+    await openWelcome();
+
+    await user.type(nameInput(), "太郎{Enter}");
+
+    // 押せないボタンしかないフォームは、Enter では送られない
+    expect(mockedSubmit).not.toHaveBeenCalled();
+    expect(pathOf()).toBe("/welcome");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(nameInput()).toHaveValue("太郎");
+
+    // 同意にチェックを入れたあとなら、同じ Enter で送られる（上の確認が Enter の効かない環境のせいではないこと）
+    await user.click(checkbox());
+    await user.type(nameInput(), "{Enter}");
+    expect(mockedSubmit).toHaveBeenCalledTimes(1);
+    expect(mockedSubmit).toHaveBeenCalledWith({ acceptTerms: true, displayName: "太郎" });
   });
 
   it("unchecking the agreement disables the button again", async () => {
@@ -212,23 +254,28 @@ describe("WelcomePage", () => {
   // UT-AU-113（サーバーの 400）
   it("shows errorInvalidInput when the server returns 400, and can be sent again", async () => {
     const user = userEvent.setup();
-    mockedSubmit.mockRejectedValueOnce(new ApiError(400, "invalid_input"));
     await openWelcome();
 
-    await fillAndSubmit(user, "太郎");
+    await submitAndFail(user, new ApiError(400, "invalid_input"));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "入力の内容を確かめて、もう一度お試しください。",
     );
     expect(pathOf()).toBe("/welcome");
     expect(submitButton()).toBeEnabled();
+    // 押せる状態に戻ったボタンにフォーカスを戻し、文言をボタンの説明にする（§4.6）
+    expect(submitButton()).toHaveFocus();
+    expect(submitButton()).toHaveAccessibleDescription(
+      "入力の内容を確かめて、もう一度お試しください。",
+    );
     // 入力の欄の規則の文言ではない
     expect(nameInput()).toHaveAttribute("aria-invalid", "false");
 
-    // もう一度送ると、前の文言を消す
+    // もう一度送ると、前の文言を消し、ボタンの説明も外す
     mockedSubmit.mockReturnValue(new Promise<void>(() => undefined));
     await user.click(submitButton());
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(submitButton()).not.toHaveAttribute("aria-describedby");
     expect(mockedSubmit).toHaveBeenCalledTimes(2);
   });
 
@@ -264,16 +311,19 @@ describe("WelcomePage", () => {
     ["a network failure", new TypeError("Failed to fetch")],
   ])("shows errorUnknown for %s and stays", async (_name, error) => {
     const user = userEvent.setup();
-    mockedSubmit.mockRejectedValue(error);
     await openWelcome();
 
-    await fillAndSubmit(user, "太郎");
+    await submitAndFail(user, error);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "うまくいきませんでした。時間をおいてもう一度お試しください。",
     );
     expect(pathOf()).toBe("/welcome");
     expect(submitButton()).toBeEnabled();
+    expect(submitButton()).toHaveFocus();
+    expect(submitButton()).toHaveAccessibleDescription(
+      "うまくいきませんでした。時間をおいてもう一度お試しください。",
+    );
     expect(nameInput()).toHaveValue("太郎");
   });
 
