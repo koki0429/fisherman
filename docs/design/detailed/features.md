@@ -4,6 +4,7 @@
 |---|---|---|---|---|
 | 0.1 | 2026-12-28 | Claude（設計担当） | 未承認 | 初版 |
 | 0.2 | 2026-12-28 | Claude（設計担当） | 未承認 | レビュー（2026-12-28、1 回目）の指摘 14 件（Major 7・Minor 7）を反映（§11 の 1〜15）。PM の判断で、変更履歴の行数の上限（U-12）を後に回さず F3 で作る（`rate_limit` を F1 で作り、超えたら 429 `rate_limited`。§3.6・P-F02）。`test/api-inventory.ts`・`worker/api-matrix.test.ts` と `requireAdmin` を F1 に移した。batch の失敗の UT をトリガーで実行時に失敗させる形にし、同時の編集の UT の期待値を §3.2 に合わせた。地図の出典・拡大・移動の E2E を足した。文言の直書きを lint で禁止した。運営者向けの非表示を釣果と釣り場に分けた。規約・プライバシーポリシーの案に、見える範囲・利用許諾・安全・管轄・退会後の扱い・Cloudflare のログを足した。PR-6 の知らないパスの `RequireOnboarding` と矛盾がないことを確かめ、§4.7.1 に書いた |
+| 0.3 | 2026-12-28 | Claude（設計担当） | 未承認 | 再レビュー（2026-12-28、2 回目）の指摘 5 件（Major 1・Minor 4）を反映（§11 の 16〜20）。変更履歴の行数の上限を、batch の前に読む形から、batch の各 `INSERT`・`UPDATE` に「今日の数 + n ≤ 250」の条件を付ける形に替え、同時の保存でも上限を超えないようにした（§2.3・§2.5・§2.6・§3.1・§3.2・§3.6・§4.4・C-F05・C-F14・P-F02、UT-FT-019 を追加）。`src/api.ts` の `knownErrorCodes` の 1 行と UT-FT-109 を F1 に入れた。`withAbortTrigger`・`beforeBatchDb`・`setRateLimit` を F3 に移した。F10 の依存に F2 を書き、12/29 に間に合わないときに 12/30 の朝へ回す PR（F9）を決めた。UT-FT-014・037 の書き方を直した |
 
 - 対応要件（`docs/requirements/requirements.md` 版 1.1）:
   - 釣り場: FR-020（登録）、FR-021（料金）、FR-022（釣りの可否）、FR-023（情報源と確認日）、FR-024（変更履歴）、FR-025（注意書き）、FR-026（SNS の情報の表示）
@@ -48,7 +49,7 @@
 | 1 | `worker/db/schema.ts` | 変 | `spot`・`catchPost`・`spotChange`・`report`・`rateLimit` のスキーマを足す（§2.2）。既存の 5 つは変えない | `spot`、`catchPost`、`spotChange`、`report`、`rateLimit` | FR-010, FR-020〜024, FR-030, FR-032, U-12 | F1 |
 | 2 | `migrations/0002_features.sql` ほか `meta/` | 新 | `pnpm db:generate --name features` で生成する（手で書かない。CX-4・CX-5） | ― | 同上 | F1 |
 | 3 | `shared/domain.ts` | 新 | 値の一覧（料金・釣りの可否・情報源・通報の理由・通報の対象・変更履歴の項目）。画面とサーバーで同じものを使う | `FEE_STATUSES`、`FISHING_STATUSES`、`INFO_SOURCES`、`REPORT_REASONS`、`REPORT_TARGET_TYPES`、`SPOT_CHANGE_FIELDS`、各型 | FR-021〜024, FR-030 | F1 |
-| 4 | `shared/api.ts` | 変 | §4 の要求・応答の型を足す（§4.4〜4.7）。`ErrorCode` に `rate_limited` を 1 つだけ足す（基本設計 §4.2 の記号。U-12。§4.5） | `SpotSummary`、`SpotListResponse`、`SpotDetailResponse`、`SpotInfo`、`CreateSpotRequest`、`CreatedResponse`、`UpdateSpotRequest`、`UpdateSpotResponse`、`SpotChangeItem`、`SpotChangesResponse`、`CatchItem`、`CatchListResponse`、`CreateCatchRequest`、`CreateReportRequest`、`AdminReportItem`、`AdminReportsResponse`、`VisibilityRequest`、`OkResponse` | ― | F1 |
+| 4 | `shared/api.ts` | 変 | §4 の要求・応答の型を足す（§4.4〜4.7）。`ErrorCode` に `rate_limited` を 1 つだけ足す（基本設計 §4.2 の記号。U-12。§4.5）。`src/api.ts` の `knownErrorCodes`（`Record<ErrorCode, true>`）は、`ErrorCode` に足すと型の確かめで失敗するので、同じ F1 で 1 行足す（#27） | `SpotSummary`、`SpotListResponse`、`SpotDetailResponse`、`SpotInfo`、`CreateSpotRequest`、`CreatedResponse`、`UpdateSpotRequest`、`UpdateSpotResponse`、`SpotChangeItem`、`SpotChangesResponse`、`CatchItem`、`CatchListResponse`、`CreateCatchRequest`、`CreateReportRequest`、`AdminReportItem`、`AdminReportsResponse`、`VisibilityRequest`、`OkResponse` | ― | F1 |
 | 5 | `worker/middleware/body-limit.ts` | 変 | 本文の大きさの上限を API ごとに選ぶ（§2.4）。既存の `MAX_REQUEST_BODY_BYTES = 1024` は既定の上限として残す | `maxBodyBytes(method, path)`、`limitBody`（中で上限ごとの `bodyLimit` を 1 回だけ作って選ぶ） | NFR-002 | F1 |
 | 6 | `worker/lib/ids.ts` | 新 | ID（UUID）の形の判定。形の違う ID は D1 を読まずに 404 | `isUuid(value)`、`newId()`（`crypto.randomUUID()`） | NFR-002 | F1 |
 | 7 | `worker/lib/cursor.ts` | 新 | ページングの「続きの印」の作成と読み取り（§4.1） | `encodeCursor(createdAt, id)`、`decodeCursor(value)`（不正なら `null`） | FR-013, FR-024 | F1 |
@@ -69,15 +70,15 @@
 | 22 | `worker/routes/admin.ts` | 新 | API-060・062・063（`requireAdmin` は #20 で `app.ts` に付いているので、このファイルには付けない） | `adminRoutes`（Hono） | FR-030, FR-032 | F5 |
 | 23 | `worker/app.ts` | 変 | §3.3 の 6 の位置の最初に `app.use("/admin/*", requireAdmin)` を足し（F1）、そのあとにルートを 1 行ずつ足す（`/spots`・`/catches`・`/reports`・`/admin`。F3〜F5）。順番の 1〜5・7・8 は変えない | ― | ― | F1, F3〜F5 |
 | 24 | `test/api-inventory.ts` | 新 | Worker の UT 用（CX-1）。`/api/auth/*` 以外の API の一覧（メソッド・パス・書き込みか・運営者用か・本書のテーブルを使うか・例の ID）。UT-FT-010〜015 がこれを使う。F1 で、既存の 4 本（API-010・011・090・091）の行で作る | `API_INVENTORY` | NFR-002 | F1（F3〜F5 で行を足す） |
-| 25 | `test/feature-helpers.ts` | 新 | Worker の UT 用（CX-1）。D1 に釣り場・釣果・通報・回数を直接入れる、行を数える、テーブルを空にする。batch の失敗とその直前の変更を作る仕組み（§6.1 の UT-FT-032・036） | `insertSpot(values)`、`insertCatch(values)`、`insertReport(values)`、`setRateLimit(userId, day, count)`、`countFeatureRows(table)`、`resetFeatureTables()`、`withAbortTrigger(table, event, fn)`（テストの間だけ `RAISE(ABORT)` のトリガーを作り、終わったら消す）、`beforeBatchDb(db, hook)`（`batch` が呼ばれたら、先に `hook` を本物の D1 で実行してから本物の `batch` を呼ぶ D1 の偽物） | ― | F1 |
+| 25 | `test/feature-helpers.ts` | 新 | Worker の UT 用（CX-1）。F1: D1 に釣り場・釣果・通報を直接入れる、行を数える、テーブルを空にする。F3: 回数を直接入れる、batch の失敗とその直前の変更を作る仕組み（§6.1 の UT-FT-019・032・036〜038。使うのは F3 だけなので F3 で足し、F1 を小さくする） | F1: `insertSpot(values)`、`insertCatch(values)`、`insertReport(values)`、`countFeatureRows(table)`、`resetFeatureTables()`。F3: `setRateLimit(userId, day, count)`、`withAbortTrigger(table, event, fn)`（テストの間だけ `RAISE(ABORT)` のトリガーを作り、終わったら消す）、`beforeBatchDb(db, hook)`（`batch` が呼ばれたら、先に `hook` を本物の D1 で実行してから本物の `batch` を呼ぶ D1 の偽物。`hook` の中で別の要求を `apiRequest` で最後まで送ることもできる） | ― | F1（F3 で足す） |
 | 26 | `worker/api-matrix.test.ts` | 新 | 全 API の 401・403・415・413・500 の UT（UT-FT-010〜015）。`test/api-inventory.ts` を読んで、表のすべての行で確かめる。F1 で UT-FT-010〜015 をすべて書く（F3〜F5 は一覧に行を足すだけで、このファイルは変えない） | ― | NFR-002 | F1 |
-| 62 | `worker/lib/rate-limit.ts` | 新 | 変更履歴の行数の上限（U-12。§3.6）。上限の値、超えるかの判定（純粋な関数）、今日の数を読む問い合わせと、batch の最後に入れる数え上げの SQL を作る関数 | `SPOT_CHANGE_ROWS_PER_DAY`（250）、`RATE_LIMIT_ACTION_SPOT_CHANGE_ROWS`（`"spot_change_rows"`）、`exceedsLimit(current, adding, limit)`、`readSpotChangeCount(db, userId, day)`、`countSpotChangeRows(db, userId, day, rows, condition?)` | FR-024, U-12 | F3 |
+| 62 | `worker/lib/rate-limit.ts` | 新 | 変更履歴の行数の上限（U-12。§3.6）。上限の値、超えるかの判定（純粋な関数）、batch の各行に付ける上限の条件の SQL、batch の最後に入れる数え上げの SQL、batch が 0 行だったときに今日の数を読む問い合わせ | `SPOT_CHANGE_ROWS_PER_DAY`（250）、`RATE_LIMIT_ACTION_SPOT_CHANGE_ROWS`（`"spot_change_rows"`）、`exceedsLimit(current, adding, limit)`、`withinLimitSql(userId, day, adding)`（`COALESCE((SELECT count …), 0) + :adding <= 250` の条件。値は分けて渡す）、`countSpotChangeRows(db, userId, day, rows, condition)`、`readSpotChangeCount(db, userId, day)` | FR-024, U-12 | F3 |
 
 **画面（React）**
 
 | # | ファイル | 新/変 | 役割 | 主な関数・値 | 対応要件 | PR |
 |---|---|---|---|---|---|---|
-| 27 | `src/api.ts` | 変 | 本書の API を呼ぶ関数を **まとめて** 足す（画面の PR どうしで、このファイルの取り合いにならないように F2 で入れる）。どれも共通の `request` を通す。書き込みは `sendJson(method, path, body?)`（`Content-Type: application/json` を必ず付ける。本文のない DELETE も。auth.md §4.1）。クエリは `URLSearchParams` で作る。`fetchHealth` と、その UT は消す（§10.2 P-F12） | `fetchSpots`、`fetchSpot`、`createSpot`、`updateSpot`、`fetchSpotChanges`、`fetchCatches`、`createCatch`、`deleteCatch`、`createReport`、`fetchAdminReports`、`setCatchVisibility`、`setSpotVisibility` | FR-010〜014, FR-020〜026, FR-030, FR-032 | F2 |
+| 27 | `src/api.ts` | 変 | 本書の API を呼ぶ関数を **まとめて** 足す（画面の PR どうしで、このファイルの取り合いにならないように F2 で入れる）。どれも共通の `request` を通す。書き込みは `sendJson(method, path, body?)`（`Content-Type: application/json` を必ず付ける。本文のない DELETE も。auth.md §4.1）。クエリは `URLSearchParams` で作る。`fetchHealth` と、その UT は消す（§10.2 P-F12）。**F1 では `knownErrorCodes` に `rate_limited: true` の 1 行だけを足す**（#4 で `ErrorCode` に足すと、`Record<ErrorCode, true>` の書き漏れで型の確かめが失敗するため。UT-FT-109） | `fetchSpots`、`fetchSpot`、`createSpot`、`updateSpot`、`fetchSpotChanges`、`fetchCatches`、`createCatch`、`deleteCatch`、`createReport`、`fetchAdminReports`、`setCatchVisibility`、`setSpotVisibility`、`knownErrorCodes`（F1） | FR-010〜014, FR-020〜026, FR-030, FR-032, U-12 | F1（`knownErrorCodes` の 1 行）, F2 |
 | 28 | `src/i18n/messages.ts` | 変 | §4.8 の文言を **まとめて** 足す（F2）。値の一覧（料金など）の文言の対応は #29 | ― | FR-043 | F2 |
 | 29 | `src/i18n/labels.ts` | 新 | 値（`shared/domain.ts`）から文言の鍵への対応。`Record<値, MessageKey>` にして、値を足したときの書き漏れを型で見つける | `feeStatusLabel`、`fishingStatusLabel`、`infoSourceLabel`、`reportReasonLabel`、`spotChangeFieldLabel`、`targetStateLabel` | FR-043 | F2 |
 | 30 | `src/i18n/index.ts` | 変 | `t(key, params?)`: 文言の `{名前}` を `params` の値に置き換える（例: `{max} 文字までです`）。`params` がなければ今のまま | `t` | FR-043 | F2 |
@@ -226,7 +227,7 @@ auth.md §3.2・§3.3 の ①〜④ のあとに、各ルートの中で次を�
 | 非表示のものを見られるか | 各ルートで `canSeeHidden(env, member)`（#9）。運営者だけ true | 運営者以外には、非表示の釣果・釣り場・非表示の釣り場の釣果は、ないものとして扱う（一覧に出さない、1 件なら 404 `not_found`） |
 | ⑥ 本人の投稿か | API-023 の削除（§4.6.3） | 他人の投稿は 403 `forbidden`。運営者でも他人の投稿は消せない（基本設計 §6.4。非表示で対応する） |
 | ID の形 | パスの `:id`・クエリの `spotId`・本文の `spotId`・`targetId` を `isUuid` で確かめる | パスの ID は 404 `not_found`、本文の ID は 400 `invalid_input`（D1 を読まない） |
-| 変更履歴の行数の上限（U-12） | API-031・033 で、入力の規則と対象の確かめのあと、batch の前（§3.6） | 429 `rate_limited`。何も保存しない |
+| 変更履歴の行数の上限（U-12） | API-031・033 で、入力の規則と対象の確かめのあと、batch の各 `INSERT`・`UPDATE` の条件（§3.6）。batch の前には読まない | 429 `rate_limited`。何も保存しない（同時の保存でも超えない） |
 
 - `/api/admin/*` の下の知らないパスは、運営者には 404、運営者以外には 403（`requireAdmin` が先に効くため。運営者の API があることは、運営者以外に区別して見せない）。
 - 運営者は、許可アドレス（`ALLOWED_EMAILS`）**と** 運営者のアドレス（`ADMIN_EMAILS`）の両方にある人（auth.md §4.2）。
@@ -249,7 +250,7 @@ auth.md §4.8 の共通の上限（1KB）を既定として残し、本文の大
 ### 2.5 そのほかの共通の決めごと
 
 - **D1 のエラー**: 新しいルートでは `try/catch` を書かず、`app.onError` の `handleUnexpectedError`（auth.md §2.1 #15）に任せる。応答は 500 `internal`、ログは決まった文 `"unexpected error"` だけ（例外の本文には SQL の値＝投稿の中身が入りうるため。HNS-043 (6)）。`me.ts` のようにルートごとにログの文を変えないのは、受け止める分岐を増やさず、ログに出すものを 1 か所で決めるため（§10.2 P-F08）。
-- **まとまりで保存する**: 2 つ以上の行を書く保存（API-031・API-033）は D1 の `batch`（1 つのトランザクションとして、全部が成功するか全部が失敗する。要確認 C-F05）で行う。変更履歴の行数の数え上げ（`rate_limit`。§3.6）も、同じ batch の最後に入れる。
+- **まとまりで保存する**: 2 つ以上の行を書く保存（API-031・API-033）は D1 の `batch`（1 つのトランザクションとして、全部が成功するか全部が失敗し、batch の文の間にほかの要求の書き込みが入らない。要確認 C-F05）で行う。**本書の上限と同時の編集の扱いは、この前提に頼る**（成り立たなければ §3.2・§3.6 の作りを PM と決め直す）。batch の各 `INSERT`・`UPDATE` に変更履歴の行数の上限の条件を付け、数え上げ（`rate_limit`。§3.6）を同じ batch の最後に入れる。
 - **「あれば保存」の 1 回の SQL**: 釣果の投稿と通報は、対象が「あって、非表示でない」ときだけ行を作る `INSERT ... SELECT ... WHERE ...` の 1 回の SQL で行う（読んでから書く 2 回にしない。間に非表示にされても、非表示の対象に行が増えない）。作った行数（`meta.changes`）が 0 なら 400 `invalid_input`。Drizzle の `insert().select()`（drizzle-orm 0.45.4 の型定義にあることを 2026-12-28 に別の作業ディレクトリの `node_modules` で確かめた）か、値を分けて渡す `sql` の書き方で書く（SQL を文字でつながない。基本設計 §7.2）。
 - **応答に入れないもの**: メールアドレス、利用者の ID（`user_id`・`created_by`・`changed_by`・`reporter_id` などの値）。名前は表示名だけを入れる（FR-004）。自分の投稿かは、サーバーで比べた結果の `isMine` だけを返す。
 
@@ -281,11 +282,11 @@ auth.md §4.8 の共通の上限（1KB）を既定として残し、本文の大
 | タイムライン（釣果 21 + 釣り場 21 + 利用者 21 + 認証 2） | 120 | 65 | 7,800 |
 | 地図（釣り場 300 + 認証 2） | 60 | 302 | 18,120 |
 | 釣り場の詳細（詳細 1 + 利用者 3 + 認証 2 = 6、釣果 65、変更履歴（51 + 利用者 51 + 釣り場 1 + 認証 2）= 105） | 90 | 176 | 15,840 |
-| 書き込み（いちばん多い API-033: 認証 2 + 今の行 1 + 今日の回数 1 + batch の中の条件の確かめ 13 + 回数の数え上げ 2（条件の確かめ 1・今の行 1）） | 30 | 19 | 570 |
+| 書き込み（いちばん多い API-033: 認証 2 + 今の行 1 + batch の中の条件の確かめ 26（履歴 12 と更新 1 の 13 の文で、それぞれ釣り場 1 + 今日の回数 1）+ 回数の数え上げ 2（条件の確かめ 1・今の行 1）+ batch が 0 行のときの今日の回数 1） | 30 | 32 | 960 |
 | `/api/me`（認証 2） | 90 | 2 | 180 |
 | 運営者の一覧（通報 21 + 釣果 21 + 釣り場 21 + 利用者 21 + 認証 2） | 5 | 86 | 430 |
-| 合計 | | | 42,940 ≒ **4.3 万行/日（0.86%）** |
-| 安全側（10 倍） | | | 43 万行/日（**8.6%**） |
+| 合計 | | | 43,330 ≒ **4.3 万行/日（0.87%）** |
+| 安全側（10 倍） | | | 43.3 万行/日（**8.7%**） |
 
 - 非表示の釣果が多いと、タイムラインは飛ばした行の分も読む。限定公開では非表示は少ない見込み。
 
@@ -297,8 +298,8 @@ auth.md §4.8 の共通の上限（1KB）を既定として残し、本文の大
 
 | 項目 | 上限 | 本書の見積り | 割合 |
 |---|---|---|---|
-| CPU 時間 | 10ms | いちばん重いのは API-030（釣り場 300 件の JSON、約 30KB）と API-033（URL の読み取り 2 回、`Intl.Segmenter` で 600 文字ほど、比べる 12 項目）。どちらも数十〜数百マイクロ秒の処理の見込み。正規表現は文字の種類を見るだけのもの（戻りの多い書き方をしない）。**実測は、最初のステージングへのデプロイのあと**（FND-008。auth.md §9 の注と同じ日程） | ― |
-| D1 への問い合わせ | 設計の上限 30 回（基本設計 §4.2） | いちばん多い API-033 で、認証 2 + 今の行 1 + 今日の回数 1 + batch の中の 14（履歴 12 + 更新 1 + 回数の数え上げ 1）= 18 回。404 と 409 の区別は、batch の前の「今の行」の読み込みで決まる（ないなら 404、batch の更新が 0 行なら 409。§3.2）ので、読み直しはしない | 60% |
+| CPU 時間 | 10ms | いちばん重いのは API-030（釣り場 300 件の JSON、約 30KB）と API-033（URL の読み取り 2 回、`Intl.Segmenter` で 600 文字ほど、比べる 12 項目）。どちらも数十〜数百マイクロ秒の処理の見込み。API-033 の batch は 14 の文に同じ上限の条件（§3.6）を付けるので、Worker で組み立てる SQL と渡す値が増える（1 つの文に値が 3 つ増え、14 の文で 42 個）が、文字をつなぐ・値を並べるだけで数十マイクロ秒の見込み。条件の確かめは D1 の中で行い、Worker はその間は待つだけなので、Worker の CPU 時間には入らない。正規表現は文字の種類を見るだけのもの（戻りの多い書き方をしない）。**実測は、最初のステージングへのデプロイのあと**（FND-008。auth.md §9 の注と同じ日程） | ― |
+| D1 への問い合わせ | 設計の上限 30 回（基本設計 §4.2） | いちばん多い API-033 で、認証 2 + 今の行 1 + batch の中の 14（履歴 12 + 更新 1 + 回数の数え上げ 1）+ batch の更新が 0 行のときだけ今日の回数 1（429 か 409 かを決める。§3.6）= 最大 18 回。batch の前には今日の回数を読まない。404 と 409 の区別は、batch の前の「今の行」の読み込みで決まる（ないなら 404、batch の更新が 0 行なら 409。§3.2）ので、釣り場の読み直しはしない。API-031 は、認証 2 + batch の中の 3 = 5 回（0 行なら 429 で、読み直さない） | 60% |
 | 本文の大きさ | §2.4 | ― | ― |
 
 ## 3. 処理フロー
@@ -320,11 +321,10 @@ sequenceDiagram
   N->>N: validateCreateSpot（shared）。だめなら理由を出して送らない
   N->>A: POST /api/spots {name, lat, lng}
   A->>A: ①〜④（auth.md §3.2）、本文の大きさ（1KB）、validateCreateSpot（同じ規則）
-  A->>D: SELECT rate_limit（自分・spot_change_rows・今日）
-  alt 今日の数 + 1 が 250 を超える（U-12。§3.6）
+  A->>D: batch: INSERT spot（条件: 今日の数 + 1 ≤ 250）、INSERT spot_change（field = created。条件: この spot がある）、rate_limit に 1 を足す（同じ条件）
+  alt INSERT spot が 0 行（今日の数 + 1 が 250 を超える。U-12。§3.6）
     A-->>N: 429 rate_limited（何も保存しない）
   else
-    A->>D: batch: INSERT spot（料金・釣りの可否は unknown）、INSERT spot_change（field = created）、rate_limit に 1 を足す
     A-->>N: 201 {status:"ok", id}
   end
   N->>N: /spots/:id に移る（replace）
@@ -353,22 +353,22 @@ sequenceDiagram
   else 変わった項目が 0
     A-->>E: 200 {changed:0, version}（書き込まない）
   else 変わった項目が n 個
-    A->>D: SELECT rate_limit（自分・spot_change_rows・今日）
-    alt 今日の数 + n が 250 を超える（U-12。§3.6）
-      A-->>E: 429 rate_limited（何も保存しない）
-    else
-      A->>D: batch: INSERT spot_change × n（条件: updated_at = version）、UPDATE spot（同じ条件）、rate_limit に n を足す（条件: UPDATE が効いた）
-      alt UPDATE が 0 行（ほかの人が先に保存した・batch の直前に非表示にされた）
-        A-->>E: 409 conflict（履歴の行も 0 行、回数も足さない）
-      else
-        A-->>E: 200 {changed:n, version:新しい updated_at}
+    A->>D: batch: INSERT spot_change × n（条件: updated_at = version かつ 今日の数 + n ≤ 250）、UPDATE spot（同じ条件）、rate_limit に n を足す（条件: 1 行目の履歴ができた）
+    alt UPDATE が 1 行
+      A-->>E: 200 {changed:n, version:新しい updated_at}
+    else UPDATE が 0 行（履歴も 0 行、回数も足していない）
+      A->>D: SELECT rate_limit（自分・spot_change_rows・今日）
+      alt 今日の数 + n が 250 を超える（U-12。§3.6）
+        A-->>E: 429 rate_limited
+      else ほかの人が先に保存した・batch の直前に非表示にされた
+        A-->>E: 409 conflict
       end
     end
   end
   E->>E: /spots/:id に移る
 ```
 
-- **同時の編集**: batch の中は 1 つのトランザクションで、ほかの要求が間に入らない（要確認 C-F05）。履歴の `INSERT` と `spot` の `UPDATE` は、どちらも「`id = :id AND updated_at = :version AND hidden_at IS NULL`（運営者は `hidden_at` の条件なし）」が成り立つときだけ行を作る・変える（履歴は `INSERT ... SELECT ... FROM spot WHERE ...`）。**履歴の `INSERT` を先に、`UPDATE` を最後に** 並べる（`UPDATE` で `updated_at` が変わると、そのあとの条件が成り立たなくなるため）。`UPDATE` の行数が 0 なら、履歴も 0 行で、409 を返す。
+- **同時の編集**: batch の中は 1 つのトランザクションで、ほかの要求が間に入らない（要確認 C-F05）。履歴の `INSERT` と `spot` の `UPDATE` は、どちらも「`id = :id AND updated_at = :version AND hidden_at IS NULL`（運営者は `hidden_at` の条件なし）**かつ 今日の数 + n ≤ 250**（§3.6）」が成り立つときだけ行を作る・変える（履歴は `INSERT ... SELECT ... FROM spot WHERE ...`）。**履歴の `INSERT` を先に、`UPDATE` を最後に** 並べる（`UPDATE` で `updated_at` が変わると、そのあとの条件が成り立たなくなるため）。`UPDATE` の行数が 0 なら、履歴も 0 行で、回数も足していない。そのときだけ今日の数を 1 回読み、上限を超えるなら 429、超えないなら 409 を返す（§3.6）。
 - 新しい `updated_at` は `max(今の時刻, version + 1)`（同じミリ秒に 2 回保存しても、必ず増える）。
 - 404 と 409 の区別は、batch の前の「今の行」の読み込み（SELECT）で決まる。読み直しはしない（§2.6）。
   - 画面が `version` を読んだあと、API-033 の要求が届く前に非表示にされた場合: API の SELECT で行がなく、**404**（運営者以外）。
@@ -427,16 +427,19 @@ sequenceDiagram
 |---|---|
 | 数えるもの | 釣り場の登録（API-031）の 1 行と、情報の更新（API-033）で変わった項目の行（n 行）。取り込み（FR-027）は後に回したので、まだない。変わった項目が 0 の保存（`changed: 0`）は書き込まないので数えない |
 | 数える場所 | `rate_limit` の 1 行（`user_id` = 自分、`action = 'spot_change_rows'`、`day` = `manilaToday(new Date())`）の `count` |
-| 超えるかの判定 | batch の前に今日の `count` を読み（行がなければ 0）、`exceedsLimit(count, n, 250)`（`count + n > 250` なら true）。ちょうど 250 になる保存は通る |
-| 超えたとき | 429 `rate_limited`（基本設計 §4.2・§7.5 の「上限を超える保存は、その保存の全体を保存しない」）。`spot`・`spot_change`・`rate_limit` のどれも書かない。画面は文言 `errorRateLimited` を出し、入力を残す（§4.7.2） |
-| 足し方 | batch の **最後** に、`INSERT INTO rate_limit (user_id, action, day, count) SELECT ?, 'spot_change_rows', ?, ? WHERE <条件> ON CONFLICT (user_id, action, day) DO UPDATE SET count = count + excluded.count` を入れる（値は分けて渡す。基本設計 §7.2）。`<条件>` は、API-031 では `true`（登録はいつも行を作る）、API-033 では「この保存の 1 行目の履歴が作られた」（`EXISTS (SELECT 1 FROM spot_change WHERE id = :1 行目の履歴の id)`。id はこの要求で作った UUID なので、ほかの人の保存と取り違えない。履歴の `INSERT` と `spot` の `UPDATE` は同じ条件で、batch の中にほかの要求は入らないので、履歴があれば `UPDATE` も効いている）。そのため、409 で何も書かれなかった保存は数えない |
+| 超えるかの判定 | **batch の中で、各 `INSERT`・`UPDATE` の条件として** 判定する（batch の前には読まない）。上限の条件 `withinLimitSql(me, day, n)` は `COALESCE((SELECT count FROM rate_limit WHERE user_id = ? AND action = 'spot_change_rows' AND day = ?), 0) + ? <= 250`（値は分けて渡す。基本設計 §7.2）。ちょうど 250 になる保存は通る |
+| batch の形 | API-033（変わった項目が n 個）: ① 履歴の `INSERT ... SELECT ... FROM spot WHERE <釣り場の条件（§3.2）> AND <上限の条件>` × n → ② `UPDATE spot ... WHERE <釣り場の条件> AND <上限の条件>` → ③ 数え上げ（下の「足し方」。条件は「この保存の 1 行目の履歴ができた」）。API-031: ① `INSERT INTO spot ... SELECT ... WHERE <上限の条件（n = 1）>` → ② 履歴の `INSERT ... SELECT ... WHERE EXISTS (SELECT 1 FROM spot WHERE id = :新しい釣り場の id)` → ③ 数え上げ（条件は同じ `EXISTS`）。どの文も `SELECT` に `WHERE` があるので、SQLite の `INSERT ... SELECT ... ON CONFLICT` の書き方の決まり（`SELECT` に `WHERE` が要る）にも合う（C-F14） |
+| 全部か何もないか | `rate_limit` は batch の **最後** の文でだけ変わるので、①② のどの文から見ても今日の数は同じ値で、上限の条件の結果はそろう。釣り場の条件も ② の `UPDATE` まで変わらない（§3.2）。そのため、batch は「すべての文が行を作る・変える」か「どの文も何もしない」かのどちらかになる（C-F05 の前提のもと） |
+| 足し方 | batch の **最後** に、`INSERT INTO rate_limit (user_id, action, day, count) SELECT ?, 'spot_change_rows', ?, ? WHERE <条件> ON CONFLICT (user_id, action, day) DO UPDATE SET count = count + excluded.count` を入れる（値は分けて渡す。基本設計 §7.2）。`<条件>` は、API-031 では「この保存の釣り場ができた」（`EXISTS (SELECT 1 FROM spot WHERE id = :新しい釣り場の id)`）、API-033 では「この保存の 1 行目の履歴ができた」（`EXISTS (SELECT 1 FROM spot_change WHERE id = :1 行目の履歴の id)`）。id はこの要求で作った UUID なので、ほかの人の保存と取り違えない。そのため、429・409 で何も書かれなかった保存は数えない |
+| 超えたとき | batch の結果で決める。API-031 は ① の行数（`meta.changes`）が 0 なら 429 `rate_limited`（ほかに 0 行になる理由がないので読み直さない）。API-033 は ② の `UPDATE` の行数が 0 のときだけ、`readSpotChangeCount` で今日の数を 1 回読み、`exceedsLimit(count, n, 250)`（`count + n > 250` なら true）なら 429 `rate_limited`、そうでなければ 409 `conflict`（§3.2）。どちらも、基本設計 §4.2・§7.5 の「上限を超える保存は、その保存の全体を保存しない」のとおり、`spot`・`spot_change`・`rate_limit` のどれも書かれていない。画面は文言 `errorRateLimited` を出し、入力を残す（§4.7.2） |
+| 429 と 409 が重なるとき | 上限を超え、かつ `version` も古いときは 429（上限が先）。batch のあとに読む今日の数は、batch の中で見た数以上になる（同じ日の数は増えるだけ）ので、batch の中で上限を超えていれば必ず 429 になる。batch の中では超えていなかったが、読むまでの間にほかの保存で超えたときも 429 になるが、どちらの場合も何も保存されておらず、同じ日にもう一度送っても 429 なので、利用者への案内として誤りにならない |
 | 全部が戻る | 数え上げは同じ batch の中なので、batch のどこかが失敗すれば、数え上げも戻る（C-F05。UT-FT-036） |
 | 日の区切り | フィリピン時間の 0 時で新しい行になる（前の日の数は見ない）。古い日の行は消さない（§2.2） |
 | 運営者 | 運営者も同じ上限（基本設計 §7.5 に例外がない） |
 
-- **同時の保存**: 同じ人が 2 つの保存をほぼ同時に送ると、どちらも batch の前の読み込みで「超えない」と判定され、上限を 1 回の保存の分（最大 12 行）だけ超えることがある。画面は保存のボタンを送っている間は押せなくする（§4.7.2）ので、通常は起きない。超えても 1 日に数十行で、容量の見積り（§2.6）に影響しない。読み込みと書き込みを 1 つの SQL にまとめる書き方（条件つきの数え上げで、ほかの行の書き込みも止める）は、batch の中の行ごとの条件が複雑になるので採らない（§10.2 P-F02）。
-- 問い合わせの回数: 今日の数の読み込み 1 回と、batch の中の 1 回（§2.6）。
-- FR-040 を足すときは、`action` に操作ごとの値（`catch_post` など）を足し、同じ仕組み（読んで判定 → batch の最後で足す）を使う。
+- **同時の保存**: 同じ人が k 本の保存をほぼ同時に送っても、上限を超えない。D1 の batch は 1 つのトランザクションとして 1 本ずつ順に動き、文の間にほかの要求が入らない（C-F05）。先に動いた batch が最後の文で今日の数を足して確定すると、あとの batch の上限の条件はその数で判定されるので、超える保存の batch はどの文も何もせず（0 行）、429 になる。版 0.2 の「batch の前に読んで判定する」形では、k 本の保存がどれも古い数で「超えない」と判定され、(k − 1) × 12 行まで超えうるため替えた（§11 の 16。P-F02）。UT-FT-019 で確かめる。画面も保存のボタンを送っている間は押せなくする（§4.7.2）。
+- 問い合わせの回数: batch の中の数え上げ 1 回（上限の条件は各文の中なので、問い合わせの回数は増えない）と、API-033 の `UPDATE` が 0 行のときだけ今日の数の読み込み 1 回（§2.6）。
+- FR-040 を足すときは、`action` に操作ごとの値（`catch_post` など）を足し、同じ仕組み（書き込みの文に上限の条件を付ける → batch の最後で足す → 0 行なら読んで理由を決める）を使う。
 
 ## 4. 入出力仕様・バリデーション
 
@@ -589,7 +592,7 @@ sequenceDiagram
 
 #### API-031 `POST /api/spots`
 
-§4.2.2。応答 201 `{ "status": "ok", "id": "…" }`。保存: `spot`（`fee_status`・`fishing_status` = `unknown`、`created_by` = 自分、`created_at` = `updated_at` = 今）と `spot_change`（`field = created`、`new_value` = 名前、`changed_by` = 自分）と、`rate_limit` に 1 を足すこと（§3.6）を batch で。エラー: 400 `invalid_input`（規則）、429 `rate_limited`（今日の変更履歴の行が 250 行に達している。§3.6）。
+§4.2.2。応答 201 `{ "status": "ok", "id": "…" }`。保存: `spot`（`fee_status`・`fishing_status` = `unknown`、`created_by` = 自分、`created_at` = `updated_at` = 今）と `spot_change`（`field = created`、`new_value` = 名前、`changed_by` = 自分）と、`rate_limit` に 1 を足すこと（§3.6）を batch で（各文に上限の条件。§3.6）。エラー: 400 `invalid_input`（規則）、429 `rate_limited`（今日の変更履歴の行が 250 行に達している。batch の最初の `INSERT` が 0 行。§3.6）。
 
 #### API-032 `GET /api/spots/:id`
 
@@ -614,7 +617,7 @@ sequenceDiagram
 
 #### API-033 `PATCH /api/spots/:id`
 
-§4.2.3・§3.2。応答 200（`UpdateSpotResponse`）: `{ "status": "ok", "changed": 4, "version": 1767000000123 }`。変わった項目が 0 のときは `changed: 0` と今の `version`。エラー: 400 `invalid_input`（規則）、404 `not_found`（ない・非表示）、409 `conflict`（ほかの人が先に保存した・batch の直前に非表示にされた。§3.2）、429 `rate_limited`（今日の変更履歴の行に n を足すと 250 行を超える。§3.6）。確かめる順番は、規則（400）→ 今の行（404）→ 変わった項目が 0 なら 200 → 上限（429）→ batch（409）。
+§4.2.3・§3.2。応答 200（`UpdateSpotResponse`）: `{ "status": "ok", "changed": 4, "version": 1767000000123 }`。変わった項目が 0 のときは `changed: 0` と今の `version`。エラー: 400 `invalid_input`（規則）、404 `not_found`（ない・非表示）、409 `conflict`（ほかの人が先に保存した・batch の直前に非表示にされた。§3.2）、429 `rate_limited`（今日の変更履歴の行に n を足すと 250 行を超える。§3.6）。確かめる順番は、規則（400）→ 今の行（404）→ 変わった項目が 0 なら 200 → batch（`version`・非表示・上限の条件つき）→ `UPDATE` が 0 行なら今日の数を読み、上限を超えるなら 429、超えないなら 409（両方に当たるときは 429。§3.6）。
 
 #### API-034 `GET /api/spots/:id/changes?cursor=`
 
@@ -873,7 +876,7 @@ sequenceDiagram
 | UT-FT-011 | 全 API | 異常 | ログインなしで、一覧のすべての API を呼ぶ。書き込みは、`Origin` なし・違う `Origin`・`text/plain`・1KB を超える本文の 4 通りでも呼ぶ | すべて 401 `unauthorized`。本書の 5 つのテーブルの行数が変わらない | NFR-002 (1), FR-002 |
 | UT-FT-012 | 全 API | 異常 | ログインして同意前の状態で、一覧のうち API-010・011（同意前でも呼べる 2 本）を除くすべての API を呼ぶ | すべて 403 `onboarding_required`。行数が変わらない | FR-004 |
 | UT-FT-013 | 書き込みの API | 異常 | 同意済みのメンバーで、違う `Origin`（403）・`text/plain`（415）・API ごとの上限を 1 バイト超える本文（413） | 403 `forbidden`・415・413 `invalid_input`。行数が変わらない | NFR-002 |
-| UT-FT-014 | 全 API | 異常 | 運営者でログインし、`failingDb` で本書の 5 つのテーブルの SQL だけを失敗させて、一覧のすべての API を呼ぶ。`console.error` を見張る。一覧の行の「本書のテーブルを使うか」で期待値を分ける（F1 の時点では、既存の 4 本だけで、どれも「使わない」） | 使う API: 500 `internal`（`Cache-Control: no-store`）。ログは `"unexpected error"` の 1 回だけで、テストの名前・本文・メールアドレスを含まない。使わない API（既存の 4 本）: 偽物の D1 でもふだんと同じ応答で、`console.error` が呼ばれない（本書のテーブルの失敗が、ほかの API に響かない） | HNS-043 (6) |
+| UT-FT-014 | 全 API | 異常 | 運営者でログインし、`failingDb` で本書の 5 つのテーブルの SQL だけを失敗させて、一覧のすべての API を呼ぶ。`console.error` を見張る。一覧の行の「本書のテーブルを使うか」で期待値を分ける（F1 の時点では、既存の 4 本だけで、どれも「使わない」）。**書き方**: 「使う」行と「使わない」行を、それぞれ `API_INVENTORY` から絞り込んだ配列にする。「使う」行の配列が空のとき（F1）は、空の配列で `it.each` を呼ばず（空の表は失敗する・テストが 0 件になる書き方を避ける）、代わりに「本書のテーブルを使う行が 0 件である」ことを `expect(rows).toHaveLength(0)` で確かめる UT を 1 件だけ作る。1 件以上（F3 から）なら `it.each(rows)` で各行を確かめる（この分かれはテストのファイルの中なので、F3〜F5 でこのファイルを変えずに切り替わる）。行の印が正しいことは、印を間違えると期待値が合わず失敗することで確かめる（「使う」の印なのに 500 にならない・「使わない」の印なのに 500 になる） | 使う API: 500 `internal`（`Cache-Control: no-store`）。ログは `"unexpected error"` の 1 回だけで、テストの名前・本文・メールアドレスを含まない。使わない API（既存の 4 本）: 偽物の D1 でもふだんと同じ応答で、`console.error` が呼ばれない（本書のテーブルの失敗が、ほかの API に響かない） | HNS-043 (6) |
 | UT-FT-015 | 運営者の API | 異常 | 同意済みのメンバー（運営者でない）で、一覧の運営者用の行（F5 で API-060・062・063 を足す）と `/api/admin/unknown` を呼ぶ。運営者で `/api/admin/unknown` を呼ぶ | メンバーはすべて 403 `forbidden`。D1 の行が変わらない。運営者の知らないパスは 404 `not_found` | NFR-002 (3) |
 
 **釣り場の API（PR-F3）**
@@ -897,9 +900,12 @@ sequenceDiagram
 | UT-FT-034 | API-034 | 正常・境界 | 履歴 51 行（`created` 1 + 更新 50）の釣り場で 1 ページ目・2 ページ目 | 1 ページ目は新しい順に 50 行と `nextCursor`、2 ページ目は 1 行（`created`）と `null`。`changedByName` は表示名 | FR-024 |
 | UT-FT-035 | API-034 | 異常 | `cursor=abc`、ない釣り場、メンバーが非表示の釣り場 | 400・404・404 | FR-024, FR-032 |
 | UT-FT-036 | API-031・033 | 異常 | batch が D1 に送られてから、D1 の中で失敗させる（C-F05）。`failingDb` は `prepare` で例外を投げ、batch が送られないので使わない。代わりに `withAbortTrigger` で、テストの間だけ `CREATE TRIGGER … BEFORE INSERT ON spot_change BEGIN SELECT RAISE(ABORT, 'test'); END` のようなトリガーを作る（終わったら `DROP TRIGGER`）。① API-031 で `spot_change` の `INSERT`（2 つ目）を失敗させる。② API-033 で `spot` の `UPDATE`（履歴の `INSERT` のあと）を失敗させる。③ API-033 で、batch の最後の `rate_limit` の `INSERT`（その日の行がない状態）を失敗させる | どれも 500 `internal`。① `spot` の行も増えない。②③ `spot_change` の行が増えず、`spot` の値と `updated_at` も変わらない。①〜③ `rate_limit` の `count` が変わらない（全部が戻る） | FR-024, NFR-002, U-12 |
-| UT-FT-037 | API-033 | 正常・異常・境界 | U-12: 今日の `rate_limit` が 238 の人が、12 項目を変える保存 → もう一度 1 項目を変える保存。昨日の行だけが 250 の人が保存する。今日 250 の人が、今と同じ値（`changed: 0`）を送る。今日 245 の人が、古い `version`（409）・規則に合わない値（400）で送る。ほかの人の今日の行が 250 | 1 回目は 200 で `count` が 250（ちょうどは通る）。2 回目は 429 `rate_limited` で、`spot`・`spot_change`・`count` が変わらない。昨日の 250 は数えず 200（今日の行ができる）。`changed: 0` は 200 で `count` は 250 のまま。409・400 では `count` が増えない。ほかの人の数は自分に効かない | FR-024, U-12 |
+| UT-FT-037 | API-033 | 正常・異常・境界 | U-12: 今日の `rate_limit` が 238 の人が、12 項目を変える保存 → もう一度 1 項目を変える保存。昨日の行だけが 250 の人が保存する。今日 250 の人が、今と同じ値（`changed: 0`）を送る。今日 245 の人が、**変える項目を 1 項目にして** 古い `version` で送る（245 + 1 = 246 で上限の内側なので 409 になる）・規則に合わない値（400）で送る。今日 245 の人が、12 項目を変える保存を古い `version` で送る（上限と `version` の両方に当たる）。ほかの人の今日の行が 250 | 1 回目は 200 で `count` が 250（ちょうどは通る）。2 回目は 429 `rate_limited` で、`spot`・`spot_change`・`count` が変わらない。昨日の 250 は数えず 200（今日の行ができる）。`changed: 0` は 200 で `count` は 250 のまま。1 項目の古い `version` は 409 `conflict`、400 はどちらも `count` が 245 のまま。両方に当たる保存は 429（§3.6 の「429 と 409 が重なるとき」）で、何も保存されない。ほかの人の数は自分に効かない | FR-024, U-12 |
 | UT-FT-038 | API-031 | 正常・異常・境界 | U-12: 今日の `rate_limit` が 249 の人が登録 → もう一度登録。今日の行がない人が登録 | 1 回目は 201 で `count` が 250。2 回目は 429 `rate_limited` で、`spot`・`spot_change` の行が増えない。行がない人は 201 で、今日の行が `count = 1` でできる | FR-020, U-12 |
 | UT-FT-039 | `rate-limit.ts` | 境界 | `exceedsLimit`: (238, 12, 250) → false、(239, 12, 250) → true、(250, 0, 250) → false、(0, 1, 250) → false、(250, 1, 250) → true | 左のとおり | U-12 |
+| UT-FT-019 | API-031・033 | 異常・境界 | U-12 の同時の保存（§3.6。C-F05）。① 今日の `count` が 238 の人が、釣り場 A に 12 項目を変える保存（要求 1）を送り、`beforeBatchDb` の `hook` で、要求 1 の batch の直前に、同じ人の釣り場 B に 5 項目を変える保存（要求 2）を `apiRequest` で最後まで送る（要求 2 の batch が先に確定する）。② 今日の `count` が 249 の人が登録（要求 1）を送り、`hook` で同じ人の登録（要求 2）を最後まで送る。③ 今日の `count` が 230 の人が、別々の釣り場に 12 項目を変える保存を 3 本 `Promise.all` で同時に送る（k = 3。どの順に動くかは決めない） | ① 要求 2 は 200 で `count` が 243。要求 1 は 429 `rate_limited`（243 + 12 > 250）で、釣り場 A の値と `updated_at` が変わらず、釣り場 A の `spot_change` は 0 行。② 要求 2 は 201 で `count` が 250、要求 1 は 429 で `spot` は 1 行だけ増える。③ 200 は 1 本だけ、ほかの 2 本は 429。どれも、今日の `count` が 250 以下で、その日の `count` の増えた数と、増えた `spot_change` の行数が等しい（上限を超えない・数え漏れがない） | FR-024, U-12 |
+
+- UT-FT-019・109 は版 0.3 で足した（ほかの番号を変えないため、空いている番号を使い、UT-FT-019 は釣り場の API の表の終わりに置いた）。
 
 **釣果の API（PR-F4）**
 
@@ -941,6 +947,7 @@ sequenceDiagram
 | UT-FT-106 | `report.ts` | 正常・異常 | §4.2.5 の表のすべての行 | 同上 | FR-030 |
 | UT-FT-107 | `src/api.ts` | 正常・異常 | 新しい 12 の関数: メソッド・パス・クエリ（`cursor`・`spotId` を `URLSearchParams` で。空は付けない）・本文・`Content-Type`（`deleteCatch` も付く）を確かめる。4xx・5xx で `ApiError`（`status`・`code`） | 左のとおり。`fetchHealth` がない | ― |
 | UT-FT-108 | `i18n/index.ts`・`labels.ts` | 正常 | `t(key)` は今のまま、`t("fieldTooLong", { max: 50 })` → 「50 文字までです。」、置き換える値がない `{x}` は残す。`labels.ts` の対応がすべて辞書にある鍵 | 左のとおり | FR-043 |
+| UT-FT-109 | `src/api.ts`（PR-F1） | 正常 | `ErrorCode` に足した `rate_limited`: `request` が 429 と本文 `{ "status": "error", "code": "rate_limited" }` を受け取る | `ApiError` の `status` が 429、`code` が `rate_limited`（`unknown` にならない）。既存のコードの UT（auth.md）はそのまま通る | U-12 |
 | UT-FT-110 | `usePagedList`・`LoadMore` | 正常・異常 | 1 ページ目、続き（下に足す）、最後（`hasMore: false`）、失敗（`loadFailed` とボタン）、401（`handleApiError` → `/login`）、`IntersectionObserver` がある（偽物で交差を起こす → 自動で読む。読み込み中は 2 回目を呼ばない）／ない（ボタンだけ）、`remove(id)` | 左のとおり | FR-013 |
 | UT-FT-111 | `TimelinePage`・`CatchCard` | 正常 | 20 件の表示（釣り場の名前のリンク、表示名、`authorName: null` は「退会したメンバー」、空の任意の項目は出ない、本文の改行、`<b>` などは文字のまま）、0 件の文言、「もっと見る」で 40 件 | 左のとおり。FR-001 の受入基準（ログインして同意したあと `/` でタイムラインが出る）を `App` の UT で確かめる | FR-001, FR-013 |
 | UT-FT-112 | `CatchCard`・`dialogs.ts` | 正常・異常 | 自分の投稿だけ「削除」、確認でキャンセル → API を呼ばない、OK → `deleteCatch` → 一覧から消え「削除しました。」、404 → 消えて「見つかりません。」、403 → 「この操作はできません。」、5xx → `errorUnknown`。`confirmAction` は `window.confirm` の戻り値を返す | 左のとおり | FR-011 |
@@ -1021,16 +1028,16 @@ sequenceDiagram
 
 | 順 | PR（ブランチ名の案） | 対応する要件 ID | 作業範囲 | 完了条件 | 依存 |
 |---|---|---|---|---|---|
-| F1 | `feat/FR-020-features-schema` | FR-010, FR-020〜024, FR-030, FR-032, NFR-002, U-12 | §2.1 #1〜9・20・23（`requireAdmin` の 1 行）・24〜26。テーブル 5 つ（`rate_limit` を含む）とマイグレーション、値の一覧、API の型（`ErrorCode` の `rate_limited`）、本文の大きさの上限（§2.4）、ID・続きの印・本文の読み取り・非表示を見られるか、`requireAdmin`、全 API の確認の UT と一覧（既存の 4 本の行） | UT-FT-001〜005・010〜015（既存の 4 本と `/api/admin/unknown`）。外部キーの `ON DELETE` が効くこと（C-F08。`rate_limit` の `CASCADE` も）。生成した SQL が §2.2 と一致（レビュー）。auth.md の UT がすべて通る。CI 成功、カバレッジ 100% | auth.md PR-6 |
+| F1 | `feat/FR-020-features-schema` | FR-010, FR-020〜024, FR-030, FR-032, NFR-002, U-12 | §2.1 #1〜9・20・23（`requireAdmin` の 1 行）・24・25（F1 の分だけ）・26・27（`knownErrorCodes` の 1 行だけ）。テーブル 5 つ（`rate_limit` を含む）とマイグレーション、値の一覧、API の型（`ErrorCode` の `rate_limited` と、画面の `knownErrorCodes` の 1 行）、本文の大きさの上限（§2.4）、ID・続きの印・本文の読み取り・非表示を見られるか、`requireAdmin`、全 API の確認の UT と一覧（既存の 4 本の行） | UT-FT-001〜005・010〜015（既存の 4 本と `/api/admin/unknown`。UT-FT-014 の「使う」行は 0 件の書き方）・109。外部キーの `ON DELETE` が効くこと（C-F08。`rate_limit` の `CASCADE` も。`setRateLimit` は F3 で足すので、この UT では `rate_limit` の行を Drizzle の `insert` で直接入れる）。生成した SQL が §2.2 と一致（レビュー）。auth.md の UT がすべて通る。CI 成功、カバレッジ 100% | auth.md PR-6 |
 | F2 | `feat/FR-021-shared-rules` | FR-010, FR-020〜024, FR-030, FR-043, NFR-002 | §2.1 #10〜16・27〜31・63。入力の規則（`shared/validation/`）、日付、SNS の URL、画面の API の関数（12 本）、文言（§4.8）と値の文言、`t` の置き換え、lint の禁止（HTML の差し込みと、JSX の文字の直書き）、E2E の API の偽物の共通の仕組み。`fetchHealth` を消す | UT-FT-101〜108。CI 成功（lint の禁止が効く。既存の画面にも JSX の文字の直書きがないこと）、カバレッジ 100% | F1 |
-| F3 | `feat/FR-020-spots-api` | FR-014, FR-020〜026, FR-032, NFR-002, U-12 | §2.1 #17・18・23（`/spots`）・24 に行を足す・62。API-030〜034 と、変更履歴の行数の上限（§3.6） | UT-FT-006・007（変更履歴）・010〜014（釣り場の API の行）・020〜039。CI 成功、カバレッジ 100% | F1, F2 |
+| F3 | `feat/FR-020-spots-api` | FR-014, FR-020〜026, FR-032, NFR-002, U-12 | §2.1 #17・18・23（`/spots`）・24 に行を足す・25 に `setRateLimit`・`withAbortTrigger`・`beforeBatchDb` を足す・62。API-030〜034 と、変更履歴の行数の上限（§3.6） | UT-FT-006・007（変更履歴）・010〜014（釣り場の API の行）・019・020〜039。CI 成功、カバレッジ 100% | F1, F2 |
 | F4 | `feat/FR-010-catches-api` | FR-010, FR-011, FR-013, FR-032, NFR-002 (2) | §2.1 #19・23（`/catches`）・24 に行を足す。API-020・021・023 | UT-FT-007（タイムライン・釣り場ごとの釣果）・010〜014（釣果の API の行）・040〜050。CI 成功、カバレッジ 100% | F1, F2（F3・F5 と並べて進める。F3 が作るファイルには頼らない） |
 | F5 | `feat/FR-030-reports-admin-api` | FR-030, FR-032, NFR-002 (3)(4) | §2.1 #21〜23（`/reports`・`/admin`）・24 に行を足す。API-050・060・062・063（`requireAdmin` は F1 で入っている） | UT-FT-007（運営者の一覧）・010〜015（通報・運営者の API の行）・060〜066。CI 成功、カバレッジ 100% | F1, F2（F3・F4 と並べて進める。F3 が作るファイルには頼らない） |
 | F6 | `feat/FR-013-timeline-screens` | FR-001, FR-010, FR-011, FR-013 | §2.1 #32〜40（`/`・`/catches/new`）。SCR-04・06・15、`HomePage` を消す（auth.md §10.2 P-7 の宿題: 画面の API はすべて `request` を通し、401 で `/login`） | UT-FT-110〜115、E2E-FT-05。FR-001 の受入基準「ログイン後にタイムラインが表示される」を `App` の UT で（auth.md §9.1）。CI 成功、カバレッジ 100% | F2（実際に動かすのは F3・F4 のあと） |
 | F7 | `feat/FR-014-map-screen` | FR-014, FR-020, FR-022, NFR-001, NFR-002, NFR-005, NFR-007 | `maplibre-gl` を入れる（**指示者の承認のあと**）。§2.1 #40（`/map`）・41〜48・60。SCR-05、HTTP ヘッダー、地図の E2E | UT-FT-120〜122、E2E-FT-01〜03・07〜09（出典・拡大・移動。CX-6 の承認の条件）。最初の画面のファイルに `maplibre-gl` が入っていない（ビルドの出力）。ライセンスの確認を PR の説明に書く（C-F01）。CI 成功、カバレッジ 100%（CX-6 は `MapCanvas.tsx` だけ） | F2、J-1 の承認（実際に動かすのは F3 のあと） |
 | F8 | `feat/FR-021-spot-screens` | FR-020〜026 | §2.1 #40（`/spots/*`）・49〜52。SCR-07・08・09 | UT-FT-130〜133、E2E-FT-04。CI 成功、カバレッジ 100% | F2, F6（`CatchCard`・`usePagedList`・`LoadMore` を使う）。実際に動かすのは F3 のあと |
 | F9 | `feat/FR-030-report-screens` | FR-030, FR-032, NFR-002 | §2.1 #35（変）・40（`/admin/reports`）・53〜56・61。SCR-10・14、通報のボタンと非表示の切り替えを SCR-04・07 につなぐ。UT の報告書 | UT-FT-140〜143。`docs/test/ut-report-features.md` がある。CI 成功、カバレッジ 100% | F6, F8（実際に動かすのは F5 のあと） |
-| F10 | `feat/FR-042-legal-pages` | FR-042, NFR-005 | §2.1 #57〜59。SCR-12・13 の本文 | UT-FT-150、E2E-FT-06。**文面を指示者が確認した記録**（`communication.md` §1 の形）。CI 成功、カバレッジ 100% | なし（auth.md PR-5 のあとならいつでも）。文面は J-2 |
+| F10 | `feat/FR-042-legal-pages` | FR-042, NFR-005 | §2.1 #57〜59。SCR-12・13 の本文 | UT-FT-150、E2E-FT-06。**文面を指示者が確認した記録**（`communication.md` §1 の形）。CI 成功、カバレッジ 100% | F2（JSX の文字の直書きを禁止する lint（#31）と、文言の仕組みを使うため。F2 のあとならいつでも）。文面は J-2 |
 
 **12/29 の進め方の案**（PM が割り当てる）:
 
@@ -1038,6 +1045,8 @@ sequenceDiagram
 2. 昼: F3・F4・F5（API）と F6（画面）を 4 つ並べて進める。
 3. 午後: F7（J-1 の承認のあと）・F8 を並べて進める。F9 は F6・F8 のマージのあと。
 4. 夕方: F9 のマージで、12/30 のステージングへのデプロイ（指示者の作業。マイグレーションの前の `d1 export`。HNS-032）に渡す。
+
+**12/29 中に間に合わないとき**（PM が 12/29 の夕方の時点で決める）: **F9（SCR-10 の通報・SCR-14 の通報の一覧・非表示の切り替えの画面）を 12/30 の朝に回す**。理由: ① ほかのどの PR も F9 に頼らない（依存の最後）。② 3 名の限定公開で、通報と非表示は使う回数がいちばん少ない。③ API（F5）は 12/29 中に入るので、F9 は画面をつなぐだけで、12/30 の朝に入れても API の作りを変えない。そのときは、12/30 のステージングへのデプロイを F9 のマージのあと（12/30 の昼以降）にずらし、PM が指示者に伝える。F1〜F8・F10 は 12/30 に回さない（F1〜F8 は釣り場・釣果・地図の基本の機能、F10 は 12/31 の公開に要る規約のページ）。F9 も 12/30 の朝に間に合わないときは、12/31 の公開への影響を PM が指示者に伝える。
 
 - **ぶつかりやすい所**: `worker/app.ts`（F1 が `requireAdmin` の 1 行を足し、F3〜F5 がそれぞれ 1 行足す）、`test/api-inventory.ts`（F1 が作り、F3〜F5 が行を足す。`worker/api-matrix.test.ts` は F1 のあと変えない）、`src/App.tsx`（F6〜F9 がルートを足す）。どれも隣り合う行を足すだけなので、あとからマージする PR が main を取り込んで直す（中身の判断は要らない）。`src/api.ts`・`src/i18n/messages.ts`・`shared/api.ts` は F1・F2 でまとめて入れるので、画面の PR どうしではぶつからない。
 - **マイグレーションは F1 の 1 つだけ**にする（並べて進める PR がそれぞれマイグレーションを作ると、番号がぶつかるため）。あとの PR でテーブルを変えたくなったら、PM に相談する。
@@ -1058,7 +1067,7 @@ sequenceDiagram
 | FR-022 | 4 つの値から選べる。「禁止」の釣り場は地図のピンの色で区別できる | UT-FT-028・104・120・122・133 | F2, F3, F7, F8 |
 | FR-023 | 未確認以外は情報源と確認日がないと保存できない。SNS は URL がないと保存できない。詳細で値の横に情報源と確認日が出る | UT-FT-026〜029・033・102・104・130・133 | F2, F3, F8 |
 | FR-024 | 項目を 2 回変更すると、履歴に 2 行（変更前・変更後つき）が出る | UT-FT-006・026・030・031・033・034・036・131 | F3, F8 |
-| U-12（基本設計の決定。要件ではない） | 変更履歴の行は 1 人 1 日 250 行まで。超える保存は全体を保存せず、429 と理由を出す | UT-FT-001（`rate_limit`）・036〜039・132・133 | F1, F3, F8 |
+| U-12（基本設計の決定。要件ではない） | 変更履歴の行は 1 人 1 日 250 行まで。超える保存は全体を保存せず、429 と理由を出す | UT-FT-001（`rate_limit`）・019・036〜039・109・132・133 | F1, F3, F8 |
 | FR-025 | すべての釣り場の詳細に注意書きが表示される | UT-FT-131 | F8 |
 | FR-026 | SNS の値の横に「SNS の情報」と元の投稿へのリンク。押すと新しいタブで開く（E2E） | UT-FT-027・130、E2E-FT-04 | F3, F8 |
 | FR-030 | 通報すると運営者が一覧で確認できる | UT-FT-060〜063・140・143 | F5, F9 |
@@ -1081,7 +1090,7 @@ sequenceDiagram
 | C-F02 | OpenFreeMap のスタイルの URL（`https://tiles.openfreemap.org/styles/liberty` の認識）と、スタイルが読みに行くホスト（タイル・文字・アイコン）がすべて `tiles.openfreemap.org` か | `src/map/config.ts`・§4.7.3 の CSP。PR-F7 で、OpenFreeMap の公式ページか、入れたあとにステージングのブラウザの通信の記録で確かめる |
 | C-F03 | CI の Playwright の Chromium（画面を出さない動かし方）で WebGL が使えるか | §6.3 の注。使えなければ起動のオプションを足し、それでもだめなら E2E-FT-01〜03・07〜09 をステージングに回す |
 | C-F04 | `@cloudflare/vite-plugin` の開発サーバーが `public/_headers` を付けるか。付けるとき、CSP（`script-src 'self'`）が開発用の埋め込みのスクリプトを止めないか | §4.7.3。止めるなら開発のときだけ付かない形を PM と決める。本番・ステージングで付くことはステージングで確かめる |
-| C-F05 | D1 の `batch` が 1 つのトランザクションとして動く（途中の失敗で全部が戻り、ほかの要求が間に入らない）こと。あわせて、UT のローカルの D1 で、テストの中から `CREATE TRIGGER`・`DROP TRIGGER` を実行でき、`RAISE(ABORT, …)` で batch の中の SQL を失敗させられること | §2.5・§3.2・§3.6。UT-FT-032（同時の編集の 409 と、履歴の行が 0 行）と UT-FT-036（batch が送られてから、トリガーで 2 つ目以降の SQL を失敗させたときに、1 つ目も残らない）で確かめる。トリガーが使えなければ、同じく「batch が送られてから D1 の中で失敗する」別の書き方（たとえば、テストの間だけ一時的に `NOT NULL` の列を足したテーブルに替える）を PM と決める。`prepare` で失敗させる書き方（`failingDb`）は batch が送られないので使わない |
+| C-F05 | D1 の `batch` が 1 つのトランザクションとして動く（途中の失敗で全部が戻り、batch の文の間にほかの要求の書き込みが入らない。同じ DB への batch は 1 本ずつ順に動く）こと。**本書の作りはこの前提に頼る**: 同時の編集の 409（§3.2）、変更履歴の行数の上限を同時の保存でも超えないこと（§3.6。各文の上限の条件が batch の中で同じ数を見る）、失敗のときに数え上げも戻ること。あわせて、UT のローカルの D1 で、テストの中から `CREATE TRIGGER`・`DROP TRIGGER` を実行でき、`RAISE(ABORT, …)` で batch の中の SQL を失敗させられること | §2.5・§3.2・§3.6。UT-FT-019（同時の保存で上限を超えない）・UT-FT-032（同時の編集の 409 と、履歴の行が 0 行）と UT-FT-036（batch が送られてから、トリガーで 2 つ目以降の SQL を失敗させたときに、1 つ目も残らない）で確かめる。トリガーが使えなければ、同じく「batch が送られてから D1 の中で失敗する」別の書き方（たとえば、テストの間だけ一時的に `NOT NULL` の列を足したテーブルに替える）を PM と決める。`prepare` で失敗させる書き方（`failingDb`）は batch が送られないので使わない |
 | C-F06 | SQLite の行の値の比べ方 `(created_at, id) < (?, ?)` で索引が使われるか | UT-FT-007 の `EXPLAIN QUERY PLAN`。使われなければ `created_at < ? OR (created_at = ? AND id < ?)` に替える |
 | C-F07 | Hono 5.0.4 の `app.routes` に、`app.route()` で足した子のルートが `/api` を含む全体のパスで入るか（`routes: RouterRoute[]` があることは、2026-12-28 に別の作業ディレクトリの `node_modules/hono/dist/hono-base.d.ts` で確かめた） | UT-FT-010。入らなければ、子のアプリごとの `routes` に親のパスを足して比べる |
 | C-F08 | D1 が外部キーの制約を守らせること（`ON DELETE SET NULL`・`CASCADE` が効く） | §2.2。UT-FT-001 は定義だけを見るので、PR-F1 で `user` の行を消したときに `spot.created_by` が空、`catch_post` と `rate_limit` の行が消えることを UT に足す（FR-006 の手順の前提になるため） |
@@ -1090,13 +1099,14 @@ sequenceDiagram
 | C-F11 | Playwright の Chromium で、CDP の `Input.dispatchTouchEvent` により 1 本指のドラッグと 2 本指のピンチを送れ、MapLibre がそれを移動・拡大として受けるか | §6.3 の E2E-FT-09。送れなければ ②③ を U-05 の確認項目に回し、①（拡大のボタン）は CI に残す |
 | C-F12 | Workers Logs（`wrangler.jsonc` の `observability`）が記録する項目（IP アドレス・User-Agent が入るか）と、無料プランの保存の期間（3 日の認識） | §2.2・§4.9 のプライバシーポリシーの 2。Cloudflare の公式文書で確かめ、PR-F10 の前に文の案を直す（指示者が確認する文は、確かめた値にする） |
 | C-F13 | 全角の英字のドメインの URL が、workerd とブラウザ（jsdom を含む）の `URL` で同じ形（`facebook.com`）に正規化されるか | §4.3・UT-FT-102。違えば、正規化の前に全角の英字を不可にするなど、画面とサーバーで同じ結果になる形にして本書を直す |
+| C-F14 | SQLite（D1）の UPSERT を `INSERT ... SELECT ... WHERE ... ON CONFLICT (...) DO UPDATE` の形で書けること（`SELECT` に `WHERE` があれば、`ON CONFLICT` との読み違いが起きない認識）と、その文と `INSERT ... SELECT`・条件つきの `UPDATE` を Drizzle の `db.batch([...])` に並べられること（Drizzle で書けない文は、値を分けて渡す `sql` の書き方で書く）。各文の `meta.changes` を batch の結果から読めること | §3.6。UT-FT-019・036〜038 で確かめる。書けなければ、同じ結果（全部か何もないか、0 行で 429・409 を決める）になる書き方に替え、本書を改訂する |
 
 ### 10.2 未解決の問題（PM の判断）
 
 | # | 内容 | 本書の案 |
 |---|---|---|
 | P-F01 | 基本設計 §5.2 の索引との違い: `spot` の「非表示でないものの `created_at`」を作らない。`catch_post` の 2 つの索引を部分の索引（非表示でないもの）にせず、`id` を足す。`report` は (`created_at`, `id`) だけにし、`status`・`spot_id` の索引は FR-031 の PR で足す | 使う問い合わせに合わせた。`spot` の一覧は全部の行を読むので索引で減らず、書き込みが増えるだけ。運営者は非表示のものも同じ並びで見るので、部分の索引では使えない。`id` は同じ時刻の並びと続きの印のため。使わない索引は書き込みを増やすだけなので、使う PR で足す。基本設計の考え方（索引を使い、表全体を読まない）は変わらないので、`change-request` は出さない案。PM が違うと判断すれば基本設計の表に合わせる |
-| P-F02 | 変更履歴の行数の上限（U-12 = A、1 人 1 日 250 行）を、FR-040 と一緒に後に回すか | **PM の判断（2026-12-28、版 0.2）: 後に回さない**。U-12 は指示者の決定（基本設計 版 1.0 の承認）で、CR-005 が後に回したのは FR-040 の回数の上限だけのため。`rate_limit`（基本設計 §5 の形、主キー `user_id`+`action`+`day`）を F1 で作り、`action` は `spot_change_rows` の 1 種類だけ使う。上限の仕組みは F3（釣り場の API）で作る（§3.6）。超えたときは、基本設計 §4.2・§7.5 のとおり 429 `rate_limited`（基本設計に記号があるので、`ErrorCode` に 1 つだけ足す。§4.5）。設計担当の判断として、batch の前に読んで判定し、batch の最後で足す形にした（同時の 2 つの保存で、最大 1 回の保存の分だけ超えうる。§3.6）。1 つの SQL で判定と書き込みをまとめる形は、batch のすべての行に条件が要って複雑になるので採らない |
+| P-F02 | 変更履歴の行数の上限（U-12 = A、1 人 1 日 250 行）を、FR-040 と一緒に後に回すか | **PM の判断（2026-12-28、版 0.2）: 後に回さない**。U-12 は指示者の決定（基本設計 版 1.0 の承認）で、CR-005 が後に回したのは FR-040 の回数の上限だけのため。`rate_limit`（基本設計 §5 の形、主キー `user_id`+`action`+`day`）を F1 で作り、`action` は `spot_change_rows` の 1 種類だけ使う。上限の仕組みは F3（釣り場の API）で作る（§3.6）。超えたときは、基本設計 §4.2・§7.5 のとおり 429 `rate_limited`（基本設計に記号があるので、`ErrorCode` に 1 つだけ足す。§4.5）。上限の確かめ方（版 0.3。再レビューの指摘）: batch の前に読む形は、同時に k 本の保存が来ると (k − 1) × 12 行まで超え、基本設計の「超える保存は全体を保存しない」に合わないので採らない。batch の各 `INSERT`・`UPDATE` に「今日の数 + n ≤ 250」の条件を付け、数え上げを batch の最後にする（§3.6）。`rate_limit` は最後の文でだけ変わるので、batch の中のどの文も同じ数で判定し、全部か何もないかになる。batch が 0 行のときだけ今日の数を読み、429 か 409 かを決める。C-F05（batch が 1 つのトランザクション）が前提 |
 | P-F03 | SCR-14 の「対応状況の変更」（API-061）と API-060 の `status` の絞り込みは FR-031 なので作らない。通報はすべて「未対応」のまま | 運営者は非表示にすることで対応する。FR-030 の受入基準（運営者が一覧で確認できる）は満たす |
 | P-F04 | 運営者の「非表示にする／表示に戻す」を、SCR-14 だけでなく SCR-04・SCR-07 にも出す（基本設計 §3.1 では SCR-14） | 通報のない投稿も非表示にでき、FR-032 を通報によらず確かめられるため。同じ API（API-062・063）を使い、増える部品は `VisibilityToggle` の 1 つだけ |
 | P-F05 | 自由入力の「使えない文字」（§4.2.1）は、基本設計 §4.3 の規則にない | 表示名（auth.md P-6）と同じ考え方の、規則を狭める追加。複数行の項目では改行だけを許す。基本設計の変更としては扱わない案 |
@@ -1137,3 +1147,8 @@ sequenceDiagram
 | 13 | 規約の案に、見える範囲・投稿の利用の許可・釣行の安全・管轄の裁判所がない | Minor | 規約の案に 4（見える範囲。通報と通報した人の名前は運営者だけ）・5（著作権は投稿した人に残し、本サービスの中での保存・表示を許可してもらう）・7（安全は自己責任で、現地の規則を自分で確かめる）・11（運営者の住所地を管轄する地方裁判所）を足し、番号を振り直した。J-2 に ⑤〜⑦ を足した | reviewer（2026-12-28、1 回目） |
 | 14 | E2E: 偽物を決めていない `/api/**` の要求が、本物のサーバーに届いて通ってしまう | Minor | E2E の API の偽物を `e2e/fixtures/mock-api.ts`（#63。F2）にまとめ、偽物を決めていない要求を記録して止め、テストの終わりに記録が 0 件であることを確かめる形にした（§6.3）。E2E-FT-06 は本物の Worker に送る例外と書いた | reviewer（2026-12-28、1 回目） |
 | 15 | PR-6（`feat/FR-004-welcome`）でマージする予定の変更（知らないパスに `RequireOnboarding` を付けた。auth.md 版 0.13）と、本書のルーティングに矛盾がないか | ―（確認の依頼） | PR-6 の `src/App.tsx` と auth.md §4.6 を読んで確かめた。矛盾はない。本書の「`RequireOnboarding` をまとめて付ける」は、`MemberLayout` の下のパスのない枠のルートにし、その下に `/`・本書のルート・`*` を置き、`/welcome` だけを枠の外に残す形だと §4.7.1 に書いた（動きは PR-6 と同じで、UT-AU-119・124 は変えずに通る）。`RequireAdmin` の `notFound` が `*` と同じ見え方になることも書いた | PM（2026-12-28、確認の依頼） |
+| 16 | §3.6「同時の保存」・§2.6・P-F02: batch の前に読んで判定する形では、同時に k 本の保存が来ると (k − 1) × 12 行まで超え、基本設計の「超える保存は全体を保存しない」（U-12 は指示者の決定）に合わない | Major | batch の前の読み込みをやめ、batch の各 `INSERT`・`UPDATE` に上限の条件 `withinLimitSql`（今日の数 + n ≤ 250）を付ける形にした。`rate_limit` は batch の最後の文でだけ変わるので、batch の中のどの文も同じ数で判定し、全部か何もないかになる。API-031 は最初の `INSERT` が 0 行なら 429、API-033 は `UPDATE` が 0 行のときだけ今日の数を 1 回読んで 429 か 409 かを決める（両方なら 429）。C-F05 に「本書の作りは batch が 1 つのトランザクションとして 1 本ずつ動くことに頼る」と書き、書き方の要確認を C-F14 に足した。同時の保存の UT-FT-019 を足し、問い合わせの回数（API-033 は最大 18 回のまま、API-031 は 5 回）・読み取りの行数（API-033 は 32 行、合計 4.3 万行/日・0.87%）・CPU の見積りを直した（§2.1 #62、§2.3・§2.5・§2.6・§3.1・§3.2・§3.6・§4.4、P-F02） | reviewer（2026-12-28、2 回目） |
+| 17 | `shared/api.ts` の `ErrorCode` に F1 で `rate_limited` を足すと、`src/api.ts` の `knownErrorCodes`（`Record<ErrorCode, true>`）が型の確かめで失敗するのに、F2 に置いている | Minor | `knownErrorCodes` の 1 行と、その UT（UT-FT-109。429 の `rate_limited` が `ApiError` の `code` になる）を F1 に入れた（§2.1 #4・#27、§6.2、§9 F1、§9.1 U-12） | reviewer（2026-12-28、2 回目） |
+| 18 | UT-FT-037: 「今日 245 の人が古い `version`（409）」は、変える項目の数によっては上限にも当たり 429 になる | Minor | 変える項目を 1 項目と書いた（245 + 1 で上限の内側なので 409）。あわせて、12 項目で古い `version` の場合（上限と `version` の両方に当たる → 429）を足した | reviewer（2026-12-28、2 回目） |
+| 19 | §9: F1 が大きい（F3 だけが使う UT のヘルパーを含む）。F10 の依存に F2（lint・文言の仕組み）がない。12/29 中に間に合わないときの扱いがない | Minor | `withAbortTrigger`・`beforeBatchDb`・`setRateLimit` を F3 に移した（§2.1 #25。F1 の C-F08 の UT は `rate_limit` の行を直接入れる）。F10 の依存に F2 を書いた。12/29 中に間に合わないときは F9 を 12/30 の朝に回すと決め、理由（ほかの PR が頼らない・限定公開で使う回数が少ない・API は 12/29 に入る）と、ステージングへのデプロイをずらすことを書いた | reviewer（2026-12-28、2 回目） |
+| 20 | UT-FT-014: F1 の時点で「本書のテーブルを使う API」の行が 0 件のとき、空の配列の `it.each` の書き方が決まっていない | Minor | 空のときは `it.each` を呼ばず、「使う行が 0 件である」ことを確かめる UT を 1 件作り、1 件以上なら `it.each` にする形に決めた（テストのファイルの中の分かれなので、F3〜F5 でファイルを変えずに切り替わる）。行の印の正しさは、印を間違えると期待値が合わず失敗することで確かめると書いた | reviewer（2026-12-28、2 回目） |
