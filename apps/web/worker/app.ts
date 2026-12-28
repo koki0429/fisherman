@@ -10,7 +10,9 @@ import { noStore } from "./middleware/no-store";
 import { requireOnboarded } from "./middleware/onboarding";
 import { type AppEnv, requireMember } from "./middleware/session";
 import { checkWriteOrigin } from "./middleware/write-origin";
+import { adminRoutes } from "./routes/admin";
 import { meRoutes } from "./routes/me";
+import { reportRoutes } from "./routes/reports";
 
 // 登録の順番は詳細設計 auth.md §3.3。
 export const app = new Hono<AppEnv>().basePath("/api");
@@ -30,6 +32,8 @@ app.use("*", requireOnboarded);
 // 6. 各 API。/api/admin/* は最初に ⑤ 運営者か（403 forbidden。features.md §2.3）
 app.use("/admin/*", requireAdmin);
 app.route("/me", meRoutes);
+app.route("/reports", reportRoutes);
+app.route("/admin", adminRoutes);
 
 // API-090
 app.get("/health", (c) => c.json<HealthResponse>({ status: "ok" }));

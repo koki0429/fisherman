@@ -58,6 +58,51 @@ export const API_INVENTORY: readonly ApiEntry[] = [
     beforeOnboarding: false,
     usesFeatureTables: false,
   },
+  // F5（features.md §4.6.4〜4.6.6）
+  {
+    id: "API-050",
+    method: "POST",
+    route: "/api/reports",
+    path: "/api/reports",
+    admin: false,
+    beforeOnboarding: false,
+    usesFeatureTables: true,
+    body: {
+      targetType: "catch",
+      targetId: "00000000-0000-4000-8000-000000000050",
+      reason: "illegal",
+      memo: null,
+    },
+  },
+  {
+    id: "API-060",
+    method: "GET",
+    route: "/api/admin/reports",
+    path: "/api/admin/reports",
+    admin: true,
+    beforeOnboarding: false,
+    usesFeatureTables: true,
+  },
+  {
+    id: "API-062",
+    method: "PATCH",
+    route: "/api/admin/catches/:id/visibility",
+    path: "/api/admin/catches/00000000-0000-4000-8000-000000000062/visibility",
+    admin: true,
+    beforeOnboarding: false,
+    usesFeatureTables: true,
+    body: { hidden: true },
+  },
+  {
+    id: "API-063",
+    method: "PATCH",
+    route: "/api/admin/spots/:id/visibility",
+    path: "/api/admin/spots/00000000-0000-4000-8000-000000000063/visibility",
+    admin: true,
+    beforeOnboarding: false,
+    usesFeatureTables: true,
+    body: { hidden: true },
+  },
 ];
 
 // 書き込みの API か（GET 以外）
