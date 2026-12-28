@@ -34,6 +34,7 @@ const knownErrorCodes: Record<ErrorCode, true> = {
   not_found: true,
   conflict: true,
   invalid_input: true,
+  rate_limited: true,
   internal: true,
 };
 

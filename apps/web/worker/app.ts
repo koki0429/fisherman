@@ -5,6 +5,7 @@ import { authRoutes } from "./auth/routes";
 import { appMeta } from "./db/schema";
 import { errorResponse, handleUnexpectedError } from "./errors";
 import { limitBody } from "./middleware/body-limit";
+import { requireAdmin } from "./middleware/admin";
 import { noStore } from "./middleware/no-store";
 import { requireOnboarded } from "./middleware/onboarding";
 import { type AppEnv, requireMember } from "./middleware/session";
@@ -26,7 +27,8 @@ app.use("*", limitBody);
 // 5. ④ 同意済みか（403 onboarding_required）
 app.use("*", requireOnboarded);
 
-// 6. 各 API
+// 6. 各 API。/api/admin/* は最初に ⑤ 運営者か（403 forbidden。features.md §2.3）
+app.use("/admin/*", requireAdmin);
 app.route("/me", meRoutes);
 
 // API-090
