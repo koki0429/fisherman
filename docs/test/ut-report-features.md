@@ -11,7 +11,7 @@
 - F7・F10 の取り込み: 版 0.2 で「対象外（このブランチにない）」としていた F7（地図の画面。UT-FT-120〜122、E2E-FT-01〜03・07〜09）と F10（規約の本文。UT-FT-150、E2E-FT-06）は、PR #30（F7）と PR #27（F10）で main に入った。版 0.3 では、どちらも件数とカバレッジに入っている
 - 実施日 / 実施者: 2026-12-28 / Claude（実装担当。ローカル）
 - 実行コマンド: リポジトリの直下で `pnpm test`（`pnpm run test:worker && pnpm run test:client`。どちらも `--coverage`）。あわせて `pnpm lint`・`pnpm format:check`・`pnpm typecheck`・`pnpm build` が成功。ファイルごとの件数は `pnpm exec vitest run --config <設定> --reporter=json` で数えた
-- CI の実行 URL: PR #27・#30 の CI（URL は PM があとで転記する。PR #27: （未転記）、PR #30: （未転記））
+- CI の実行 URL: PR #27（head b0df376）https://github.com/koki0429/fisherman/actions/runs/52271047756 、PR #30（head e8945c0）https://github.com/koki0429/fisherman/actions/runs/52247437938
 - E2E: ローカルに Chromium がないため、ローカルでは動かしていない。PR #30 の CI の `e2e` のジョブは、PR #30 の head（`e8945c0`）の `apps/web/e2e/` の 13 件（`smoke.spec.ts` 5・`map.spec.ts` 6・`spot-detail.spec.ts` 1・`timeline.spec.ts` 1）を `chromium` と `mobile` の 2 つのプロジェクトで動かす、合わせて 26 件。ジョブ全体で 21 件が通過し、5 件はプロジェクトの対象外として省略した。通過した 21 件の内訳は、地図（E2E-FT-01〜03・07〜09）7 件、E2E-FT-04 2 件、E2E-FT-05 2 件、スモーク（`/` の 200・E2E-AU-01・E2E-AU-02 の 2 件・E2E-AU-03 の 5 件 × 2 プロジェクト）10 件。省略した 5 件は、パソコンの大きさだけで動かす E2E-FT-01・02・08 の `mobile` の 3 件と、スマホの大きさだけで動かす E2E-FT-03・09 の `chromium` の 2 件。このことから、要確認 C-F03（CI の Chromium で WebGL が使えるか）と C-F11（CDP で指の動きを送れるか）は、起動のオプションを足さずに動いた。E2E-FT-06（`legal.spec.ts`）は PR #27 で足したもので、PR #30 の head にはない。PR #27 の CI の `e2e` のジョブ（head `b0df376`。check run 161647878521）で、`legal.spec.ts` の 2 件（利用規約・プライバシーポリシー）を `chromium` と `mobile` の 2 つのプロジェクトで動かした 4 件がすべて通過した（PM が CI のログで確かめた）。このジョブ全体では 25 件が通過し、5 件はプロジェクトの対象外として省略した
 
 ## 1. 結果サマリ
