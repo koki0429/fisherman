@@ -31,7 +31,7 @@ export function HomePage() {
       <h1>{t("appTitle")}</h1>
       <p>{t("tagline")}</p>
       <p>
-        {t("healthLabel")}:{" "}
+        {t("healthLabel")}{" "}
         <output data-testid="health-status" data-state={health}>
           {t(healthMessageKey[health])}
         </output>

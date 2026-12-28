@@ -15,13 +15,15 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  document.body.innerHTML = "";
+  document.body.replaceChildren();
   window.history.replaceState(null, "", "/");
 });
 
 describe("main entry", () => {
   it("mounts the app under BrowserRouter into #root", async () => {
-    document.body.innerHTML = '<div id="root"></div>';
+    const root = document.createElement("div");
+    root.id = "root";
+    document.body.replaceChildren(root);
 
     await import("./main");
 

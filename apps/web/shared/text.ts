@@ -14,3 +14,8 @@ export function countGraphemes(text: string): number {
 export function utf8ByteLength(text: string): number {
   return utf8Encoder.encode(text).length;
 }
+
+// 改行の正規化（詳細設計 features.md §2.1 #10・§4.2.1 の 2）。\r\n と \r を \n にする（複数行の項目だけで使う）
+export function normalizeNewlines(text: string): string {
+  return text.replace(/\r\n?/gu, "\n");
+}

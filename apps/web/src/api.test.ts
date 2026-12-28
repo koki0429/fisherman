@@ -1,11 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { UpdateSpotRequest } from "../shared/api";
 import {
   ApiError,
+  createCatch,
+  createReport,
+  createSpot,
+  deleteCatch,
+  fetchAdminReports,
+  fetchCatches,
   fetchHealth,
   fetchMe,
+  fetchSpot,
+  fetchSpotChanges,
+  fetchSpots,
+  setCatchVisibility,
+  setSpotVisibility,
   signOut,
   startGoogleSignIn,
   submitOnboarding,
+  updateSpot,
   type ApiErrorCode,
 } from "./api";
 import { assignLocation } from "./navigation";
@@ -235,5 +248,235 @@ describe("signOut", () => {
     stubFetch(response);
 
     await expect(signOut()).rejects.toEqual(new ApiError(status, code as ApiErrorCode));
+  });
+});
+
+// UT-FT-107: 釣り場・釣果・通報・運営者の API を呼ぶ関数（詳細設計 features.md §2.1 #27・§4.4〜4.6）
+const ID = "0b6f7a52-3a3e-4f0e-9a43-6d2b7f1c8e90";
+
+describe("UT-FT-107: 読み込みの関数（GET）", () => {
+  const spotList = { status: "ok", spots: [] };
+  const spotDetail = { status: "ok", spot: { id: ID } };
+  const changes = { status: "ok", changes: [], nextCursor: null };
+  const catches = { status: "ok", catches: [], nextCursor: "1767000000000_x" };
+  const reports = { status: "ok", reports: [], nextCursor: null };
+
+  it.each([
+    ["fetchSpots", () => fetchSpots(), "/api/spots", spotList],
+    ["fetchSpot", () => fetchSpot(ID), `/api/spots/${ID}`, spotDetail],
+    [
+      "fetchSpotChanges（cursor なし）",
+      () => fetchSpotChanges(ID),
+      `/api/spots/${ID}/changes`,
+      changes,
+    ],
+    [
+      "fetchSpotChanges（cursor が null）",
+      () => fetchSpotChanges(ID, null),
+      `/api/spots/${ID}/changes`,
+      changes,
+    ],
+    [
+      "fetchSpotChanges（cursor あり）",
+      () => fetchSpotChanges(ID, `1767000000000_${ID}`),
+      `/api/spots/${ID}/changes?cursor=1767000000000_${ID}`,
+      changes,
+    ],
+    ["fetchCatches（引数なし）", () => fetchCatches(), "/api/catches", catches],
+    [
+      "fetchCatches（空の値は付けない）",
+      () => fetchCatches({ cursor: "", spotId: null }),
+      "/api/catches",
+      catches,
+    ],
+    [
+      "fetchCatches（cursor）",
+      () => fetchCatches({ cursor: "1_a" }),
+      "/api/catches?cursor=1_a",
+      catches,
+    ],
+    [
+      "fetchCatches（spotId）",
+      () => fetchCatches({ spotId: ID }),
+      `/api/catches?spotId=${ID}`,
+      catches,
+    ],
+    [
+      "fetchCatches（cursor と spotId）",
+      () => fetchCatches({ cursor: "1_a", spotId: ID }),
+      `/api/catches?cursor=1_a&spotId=${ID}`,
+      catches,
+    ],
+    ["fetchAdminReports（cursor なし）", () => fetchAdminReports(), "/api/admin/reports", reports],
+    [
+      "fetchAdminReports（cursor あり）",
+      () => fetchAdminReports("1_a"),
+      "/api/admin/reports?cursor=1_a",
+      reports,
+    ],
+  ])("%s: パスとクエリ、応答の本文", async (_name, call, path, body) => {
+    const fetchFn = stubFetch(jsonResponse(body));
+
+    await expect(call()).resolves.toEqual(body);
+    expect(sentRequest(fetchFn)).toEqual({
+      path,
+      method: undefined,
+      contentType: null,
+      body: undefined,
+    });
+  });
+
+  it("クエリの値は URLSearchParams で符号化し、パスの ID は 1 つの区切りに収める", async () => {
+    const fetchFn = stubFetch(jsonResponse({ status: "ok", catches: [], nextCursor: null }));
+
+    await fetchCatches({ cursor: "a&b=c d" });
+    expect(sentRequest(fetchFn).path).toBe("/api/catches?cursor=a%26b%3Dc+d");
+
+    const second = stubFetch(jsonResponse({ status: "ok", spot: {} }));
+    await fetchSpot("../me");
+    expect(sentRequest(second).path).toBe("/api/spots/..%2Fme");
+  });
+});
+
+describe("UT-FT-107: 書き込みの関数（Content-Type: application/json）", () => {
+  const update: UpdateSpotRequest = {
+    version: 1767000000000,
+    fee: {
+      status: "free",
+      note: null,
+      source: "sign",
+      sourceNote: null,
+      sourceUrl: null,
+      checkedOn: "2026-12-28",
+    },
+    fishing: {
+      status: "unknown",
+      note: null,
+      source: null,
+      sourceNote: null,
+      sourceUrl: null,
+      checkedOn: null,
+    },
+    note: null,
+  };
+  const newCatch = {
+    spotId: ID,
+    caughtOn: "2026-12-28",
+    species: "アジ",
+    sizeText: null,
+    count: 3,
+    body: null,
+  };
+  const report = { targetType: "catch", targetId: ID, reason: "illegal", memo: null } as const;
+
+  it.each([
+    [
+      "createSpot",
+      () => createSpot({ name: "桟橋", lat: 10.3, lng: 123.8 }),
+      { status: "ok", id: ID },
+      { status: "ok", id: ID },
+      "/api/spots",
+      "POST",
+      JSON.stringify({ name: "桟橋", lat: 10.3, lng: 123.8 }),
+    ],
+    [
+      "updateSpot",
+      () => updateSpot(ID, update),
+      { status: "ok", changed: 1, version: 1767000000001 },
+      { status: "ok", changed: 1, version: 1767000000001 },
+      `/api/spots/${ID}`,
+      "PATCH",
+      JSON.stringify(update),
+    ],
+    [
+      "createCatch",
+      () => createCatch(newCatch),
+      { status: "ok", id: ID },
+      { status: "ok", id: ID },
+      "/api/catches",
+      "POST",
+      JSON.stringify(newCatch),
+    ],
+    [
+      "deleteCatch（本文なし）",
+      () => deleteCatch(ID),
+      { status: "ok" },
+      undefined,
+      `/api/catches/${ID}`,
+      "DELETE",
+      undefined,
+    ],
+    [
+      "createReport",
+      () => createReport(report),
+      { status: "ok" },
+      undefined,
+      "/api/reports",
+      "POST",
+      JSON.stringify(report),
+    ],
+    [
+      "setCatchVisibility（非表示にする）",
+      () => setCatchVisibility(ID, true),
+      { status: "ok" },
+      undefined,
+      `/api/admin/catches/${ID}/visibility`,
+      "PATCH",
+      JSON.stringify({ hidden: true }),
+    ],
+    [
+      "setSpotVisibility（表示に戻す）",
+      () => setSpotVisibility(ID, false),
+      { status: "ok" },
+      undefined,
+      `/api/admin/spots/${ID}/visibility`,
+      "PATCH",
+      JSON.stringify({ hidden: false }),
+    ],
+  ])(
+    "%s: メソッド・パス・本文・Content-Type と戻り値",
+    async (_name, call, response, result, path, method, body) => {
+      const fetchFn = stubFetch(jsonResponse(response, method === "POST" ? 201 : 200));
+
+      await expect(call()).resolves.toEqual(result);
+      expect(sentRequest(fetchFn)).toEqual({ path, method, contentType: "application/json", body });
+    },
+  );
+});
+
+describe("UT-FT-107: 4xx・5xx は ApiError（status と code）", () => {
+  it.each([
+    ["fetchSpots", () => fetchSpots(), 401, "unauthorized"],
+    ["fetchSpot", () => fetchSpot(ID), 404, "not_found"],
+    ["fetchSpotChanges", () => fetchSpotChanges(ID), 400, "invalid_input"],
+    ["fetchCatches", () => fetchCatches(), 403, "onboarding_required"],
+    ["createSpot", () => createSpot({ name: "a", lat: 0, lng: 0 }), 429, "rate_limited"],
+    ["updateSpot", () => updateSpot(ID, {} as UpdateSpotRequest), 409, "conflict"],
+    [
+      "createCatch",
+      () => createCatch({} as Parameters<typeof createCatch>[0]),
+      400,
+      "invalid_input",
+    ],
+    ["deleteCatch", () => deleteCatch(ID), 403, "forbidden"],
+    [
+      "createReport",
+      () => createReport({} as Parameters<typeof createReport>[0]),
+      400,
+      "invalid_input",
+    ],
+    ["fetchAdminReports", () => fetchAdminReports(), 403, "forbidden"],
+    ["setCatchVisibility", () => setCatchVisibility(ID, true), 404, "not_found"],
+    ["setSpotVisibility", () => setSpotVisibility(ID, true), 500, "internal"],
+  ])("%s: %i %s", async (_name, call, status, code) => {
+    stubFetch(jsonResponse({ status: "error", code }, status));
+
+    await expect(call()).rejects.toEqual(new ApiError(status, code as ApiErrorCode));
+  });
+
+  it("本文が JSON でない 5xx は code が unknown", async () => {
+    stubFetch(new Response("<html>bad gateway</html>", { status: 502 }));
+
+    await expect(fetchCatches()).rejects.toEqual(new ApiError(502, "unknown"));
   });
 });
