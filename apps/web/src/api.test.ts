@@ -326,15 +326,45 @@ describe("UT-FT-107: 読み込みの関数（GET）", () => {
     });
   });
 
-  it("クエリの値は URLSearchParams で符号化し、パスの ID は 1 つの区切りに収める", async () => {
+  it("クエリの値は URLSearchParams で符号化する", async () => {
     const fetchFn = stubFetch(jsonResponse({ status: "ok", catches: [], nextCursor: null }));
 
     await fetchCatches({ cursor: "a&b=c d" });
     expect(sentRequest(fetchFn).path).toBe("/api/catches?cursor=a%26b%3Dc+d");
+  });
+});
 
-    const second = stubFetch(jsonResponse({ status: "ok", spot: {} }));
-    await fetchSpot("../me");
-    expect(sentRequest(second).path).toBe("/api/spots/..%2Fme");
+describe("UT-FT-107: パスの ID が UUID の形でないときは送らずに 404 not_found", () => {
+  const badIds = [
+    ["..", ".."],
+    ["../me", "../me"],
+    [".", "."],
+    ["空", ""],
+    ["大文字の UUID", ID.toUpperCase()],
+    ["前に空白", ` ${ID}`],
+    ["後ろに / と続き", `${ID}/x`],
+    ["? を含む", `${ID}?hidden=1`],
+  ] as const;
+  const calls = [
+    ["fetchSpot", (id: string) => fetchSpot(id)],
+    ["fetchSpotChanges", (id: string) => fetchSpotChanges(id, "1_a")],
+    ["updateSpot", (id: string) => updateSpot(id, {} as UpdateSpotRequest)],
+    ["deleteCatch", (id: string) => deleteCatch(id)],
+    ["setCatchVisibility", (id: string) => setCatchVisibility(id, true)],
+    ["setSpotVisibility", (id: string) => setSpotVisibility(id, false)],
+  ] as const;
+  const cases = calls.flatMap(([name, call]) =>
+    badIds.map(([label, id]) => [name, label, call, id] as const),
+  );
+
+  it.each(cases)("%s（%s）", async (_name, _label, call, id) => {
+    const fetchFn = stubFetch(jsonResponse({ status: "ok" }));
+
+    // 同期の例外ではなく、失敗した Promise で返る
+    const result = call(id);
+    expect(result).toBeInstanceOf(Promise);
+    await expect(result).rejects.toEqual(new ApiError(404, "not_found"));
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 });
 

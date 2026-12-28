@@ -117,7 +117,7 @@ export const ja = {
   changeFeeSourceUrl: "料金の元の投稿の URL",
   changeFeeCheckedOn: "料金の確認日",
   changeFishingStatus: "釣りの可否",
-  changeFishingNote: "釣りの可否のメモ",
+  changeFishingNote: "釣りの可否の内容",
   changeFishingSource: "釣りの可否の情報源",
   changeFishingSourceNote: "釣りの可否の情報源の補足",
   changeFishingSourceUrl: "釣りの可否の元の投稿の URL",

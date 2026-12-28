@@ -17,6 +17,7 @@ import type {
   VisibilityRequest,
 } from "../shared/api";
 import { GOOGLE_AUTH_ORIGIN } from "../shared/auth";
+import { isUuidString } from "../shared/validation/fields";
 import { assignLocation } from "./navigation";
 
 export async function fetchHealth(fetchFn: typeof fetch = fetch): Promise<HealthResponse> {
@@ -115,9 +116,14 @@ function withQuery(path: string, params: Record<string, string | null | undefine
   return text === "" ? path : `${path}?${text}`;
 }
 
-// パスの中の ID（区切りの / などが入っても、1 つの区切りの中に収める）
+// パスの中の ID。UUID の形でない ID（".." など。送るとパスが変わる）は送らずに、サーバーと同じ
+// 404 not_found の ApiError で投げる（形の違う ID はサーバーも D1 を読まずに 404。features.md §2.3）。
+// 呼ぶ関数はどれも async にし、同期の例外ではなく失敗した Promise で返す
 function segment(id: string): string {
-  return encodeURIComponent(id);
+  if (!isUuidString(id)) {
+    throw new ApiError(404, "not_found");
+  }
+  return id;
 }
 
 // API-010 GET /api/me
@@ -157,7 +163,7 @@ export function fetchSpots(): Promise<SpotListResponse> {
 }
 
 // API-032 GET /api/spots/:id
-export function fetchSpot(id: string): Promise<SpotDetailResponse> {
+export async function fetchSpot(id: string): Promise<SpotDetailResponse> {
   return getJson(`/api/spots/${segment(id)}`);
 }
 
@@ -174,7 +180,10 @@ export async function updateSpot(id: string, body: UpdateSpotRequest): Promise<U
 }
 
 // API-034 GET /api/spots/:id/changes?cursor=（cursor は前の応答の nextCursor をそのまま渡す）
-export function fetchSpotChanges(id: string, cursor?: string | null): Promise<SpotChangesResponse> {
+export async function fetchSpotChanges(
+  id: string,
+  cursor?: string | null,
+): Promise<SpotChangesResponse> {
   return getJson(withQuery(`/api/spots/${segment(id)}/changes`, { cursor }));
 }
 

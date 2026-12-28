@@ -24,6 +24,21 @@ const noHtmlInjection = [
     message:
       "HTML を差し込む書き方（setHTML・innerHTML・outerHTML・insertAdjacentHTML）は使えません（基本設計 §7.2）。",
   },
+  {
+    // オブジェクトのプロパティとして渡す書き方: Object.assign(el, { innerHTML })、
+    // JSX の展開 <div {...{ dangerouslySetInnerHTML }} />、createElement("div", { dangerouslySetInnerHTML }) など
+    selector:
+      "ObjectExpression > Property[key.name=/^(innerHTML|outerHTML|dangerouslySetInnerHTML)$/]",
+    message:
+      "HTML を差し込むプロパティ（innerHTML・outerHTML・dangerouslySetInnerHTML）は、オブジェクトで渡す書き方も使えません（基本設計 §7.2）。",
+  },
+  {
+    // 文字や [] で書いたキー: { "innerHTML": x }、{ ["outerHTML"]: x }
+    selector:
+      "ObjectExpression > Property[key.value=/^(innerHTML|outerHTML|dangerouslySetInnerHTML)$/]",
+    message:
+      "HTML を差し込むプロパティ（innerHTML・outerHTML・dangerouslySetInnerHTML）は、オブジェクトで渡す書き方も使えません（基本設計 §7.2）。",
+  },
 ];
 
 // FR-043 の受入基準（画面の文言をコードに直接書かない）: 空白以外の文字を含む JSX の文字。文言は t(...) で出す。
