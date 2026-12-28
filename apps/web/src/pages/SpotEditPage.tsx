@@ -22,6 +22,9 @@ import { feeStatusLabel, fishingStatusLabel, infoSourceLabel } from "../i18n/lab
 
 type Spot = SpotDetailResponse["spot"];
 
+// 空白のない長い釣り場の名前を、スマホの幅で折り返す（SCR-07 の h1 と同じ）
+const nameStyle = { overflowWrap: "anywhere" } as const;
+
 // 1 組（料金か釣りの可否）の入力欄の値。空は ""（送る前に規則が null にする）
 type InfoValues = Record<SpotInfoField, string>;
 
@@ -390,7 +393,7 @@ function SpotEditForm({ spot, onReload, onNotFound }: SpotEditFormProps) {
   return (
     <>
       <h1>{t("spotEditTitle")}</h1>
-      <p>{spot.name}</p>
+      <p style={nameStyle}>{spot.name}</p>
       {/* 規則は自分で確かめる（ブラウザの確かめは使わない）。maxLength も使わない（§4.7.2） */}
       <form onSubmit={submit} noValidate>
         {KINDS.map(infoFields)}

@@ -176,6 +176,26 @@ describe("UT-FT-132: SpotNewPage", () => {
     },
   );
 
+  it("経度だけがだめ → 経度の下にだけ理由を出し、経度にフォーカス。送らない", async () => {
+    const user = userEvent.setup();
+    const fields = renderPage();
+    change(fields.lat, "10.3157");
+    change(fields.lng, "180.5");
+    change(fields.name, "桟橋");
+
+    await user.click(fields.submit);
+
+    expect(fields.lat).toHaveAttribute("aria-invalid", "false");
+    expect(fields.lat).toHaveAccessibleDescription(positionHelp);
+    expect(fields.lng).toHaveAttribute("aria-invalid", "true");
+    expect(fields.lng).toHaveAccessibleDescription(
+      `${positionHelp} 経度は −180〜180 の数で入力してください。`,
+    );
+    expect(fields.name).toHaveAttribute("aria-invalid", "false");
+    expect(fields.lng).toHaveFocus();
+    expect(mockedCreateSpot).not.toHaveBeenCalled();
+  });
+
   it("境界: 緯度 90・−90、経度 180・−180 は通る", async () => {
     const user = userEvent.setup();
     mockedCreateSpot.mockResolvedValue({ status: "ok", id: newId });

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Link, useLocation, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import type { CatchItem, SpotChangeItem, SpotDetailResponse } from "../../shared/api";
 import { formatManilaDateTime } from "../../shared/date";
 import { SPOT_CHANGE_FIELDS, type SpotChangeRecordField } from "../../shared/domain";
@@ -149,9 +149,21 @@ function SpotChanges({ spotId }: { spotId: string }) {
 function SpotDetail({ id }: { id: string }) {
   const { handleApiError } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const [state, setState] = useState<SpotState>({ status: "loading" });
-  // 編集で変わった項目がなかったとき、SCR-09 から移るときに渡される印（「変更はありません。」を出す。§4.7.2）
-  const noChange = readField(location.state, "noChange") === true;
+  // 編集で変わった項目がなかったとき、SCR-09 から移るときに渡される印（「変更はありません。」を出す。§4.7.2）。
+  // 最初の描画の値を取っておく（下で履歴の印を消したあとも出し続ける）
+  const [noChange] = useState(() => readField(location.state, "noChange") === true);
+  const marked = readField(location.state, "noChange") === true;
+  const ready = state.status === "ready";
+
+  useEffect(() => {
+    // 釣り場を出したら、履歴の印を消す（再読み込みや戻る操作で、また「変更はありません。」を出さない）。
+    // 文言は印を消したあとの描画で、先に置いた空の role="status" に入る（中身ごと差し込むと読み上げられないことがある）
+    if (ready && marked) {
+      void navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [ready, marked, navigate, location.pathname]);
 
   useEffect(() => {
     // アンマウント後に結果が届いても、React は状態の更新を無視するだけなので後始末は不要
@@ -196,7 +208,7 @@ function SpotDetail({ id }: { id: string }) {
     <>
       <h1 style={changeStyle}>{spot.name}</h1>
       {spot.hidden && <p>{t("hiddenBadge")}</p>}
-      {noChange && <p role="status">{t("spotNoChangeSaved")}</p>}
+      <p role="status">{noChange && !marked && <span>{t("spotNoChangeSaved")}</span>}</p>
       {/* FR-025: すべての釣り場の詳細に出す */}
       <p role="note">{t("spotDisclaimer")}</p>
       <SpotInfoView

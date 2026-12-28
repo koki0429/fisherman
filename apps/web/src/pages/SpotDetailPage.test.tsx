@@ -112,7 +112,12 @@ function changes(items: SpotChangeItem[], nextCursor: string | null = null): Spo
 
 function Probe() {
   const location = useLocation();
-  return <output data-testid="path">{`${location.pathname}${location.search}`}</output>;
+  return (
+    <>
+      <output data-testid="path">{`${location.pathname}${location.search}`}</output>
+      <output data-testid="state">{JSON.stringify(location.state)}</output>
+    </>
+  );
 }
 
 function renderPage(entry: string | { pathname: string; state: unknown } = `/spots/${spotId}`) {
@@ -246,10 +251,36 @@ describe("UT-FT-131: SpotDetailPage", () => {
     expect(await screen.findByText("非表示")).toBeInTheDocument();
   });
 
-  it("編集で変わった項目がなかったとき（移るときの印）は「変更はありません。」", async () => {
+  it("編集で変わった項目がなかったとき（移るときの印）は「変更はありません。」。出したら履歴の印を消す", async () => {
     renderPage({ pathname: `/spots/${spotId}`, state: { noChange: true } });
 
-    expect(await screen.findByText("変更はありません。")).toHaveAttribute("role", "status");
+    const message = await screen.findByText("変更はありません。");
+    // 先に置いた空の role="status" の中に文言を入れる（中身ごと差し込まない）
+    expect(message.tagName).toBe("SPAN");
+    expect(message.parentElement).toHaveAttribute("role", "status");
+    // 再読み込みや戻る操作で、また出さない（履歴の state を消す。replace なので履歴は増えない）
+    expect(screen.getByTestId("state")).toHaveTextContent("null");
+    expect(pathOf()).toBe(`/spots/${spotId}`);
+    // 印を消したあとも、この画面にいる間は出し続ける
+    expect(screen.getByText("変更はありません。")).toBeInTheDocument();
+  });
+
+  it('印がないときも、空の role="status" を先に置く。履歴の state は変えない', async () => {
+    renderPage({ pathname: `/spots/${spotId}`, state: { other: 1 } });
+
+    const note = await screen.findByRole("note");
+    const status = note.previousElementSibling;
+    expect(status).toHaveAttribute("role", "status");
+    expect(status).toBeEmptyDOMElement();
+    expect(screen.getByTestId("state")).toHaveTextContent('{"other":1}');
+  });
+
+  it("読み込み中は履歴の印を消さない（釣り場を出してから消す）", async () => {
+    mockedFetchSpot.mockReturnValue(new Promise(() => undefined));
+    renderPage({ pathname: `/spots/${spotId}`, state: { noChange: true } });
+
+    expect(await screen.findByText("読み込み中…")).toBeInTheDocument();
+    expect(screen.getByTestId("state")).toHaveTextContent('{"noChange":true}');
   });
 
   it.each([

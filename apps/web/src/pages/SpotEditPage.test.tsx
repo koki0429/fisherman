@@ -163,7 +163,8 @@ describe("UT-FT-133: SpotEditPage", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "釣り場の情報の編集" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Moalboal の桟橋")).toBeInTheDocument();
+    // 空白のない長い名前もはみ出さないように折り返す（SCR-07 の h1 と同じ）
+    expect(screen.getByText("Moalboal の桟橋")).toHaveStyle({ overflowWrap: "anywhere" });
     expect(fee.radio("有料")).toBeChecked();
     expect(fee.radio("無料")).not.toBeChecked();
     expect(fee.note).toHaveValue("1 人 100 PHP");
