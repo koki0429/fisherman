@@ -1,8 +1,11 @@
 # ローカル開発用の環境変数の見本。コピーして .dev.vars を作る（.dev.vars は Git 管理外）。
 #   cp apps/web/.dev.vars.example apps/web/.dev.vars
 # 本物の値はここに書かない。本番・ステージングは Cloudflare のシークレット（wrangler secret put）で管理する。
+# GOOGLE_CLIENT_ID・BETTER_AUTH_URL は wrangler.jsonc の vars にある（詳細設計 auth.md §2.1 #34）。
 #
-# 例（認証を実装するときに使う予定。値は空のまま）:
-# BETTER_AUTH_SECRET=
-# GOOGLE_CLIENT_ID=
-# GOOGLE_CLIENT_SECRET=
+# 秘密の 2 つはダミー（x を 32 個）。本物の Google でログインを試すときだけ、.dev.vars の側を本物に替える。
+BETTER_AUTH_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+GOOGLE_CLIENT_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# 許可アドレスと運営者のアドレス（コンマ区切り）。見本は @example.com だけ（HNS-043 (5)）
+ALLOWED_EMAILS=member@example.com,admin@example.com
+ADMIN_EMAILS=admin@example.com

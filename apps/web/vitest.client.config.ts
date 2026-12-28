@@ -7,7 +7,8 @@ export default defineConfig({
   test: {
     name: "client",
     environment: "jsdom",
-    include: ["src/**/*.test.{ts,tsx}"],
+    // shared/ のテストもここで動かす（詳細設計 auth.md §2.1 #36）
+    include: ["src/**/*.test.{ts,tsx}", "shared/**/*.test.ts"],
     setupFiles: ["./src/test-setup.ts"],
     restoreMocks: true,
     coverage: {
@@ -16,7 +17,8 @@ export default defineConfig({
       reporter: [["text", { skipFull: false }], "json-summary", "html"],
       // shared/ は画面と API の両方で使うため、ここで計測する（型だけのファイルは対象 0 件になる）
       include: ["src/**/*.{ts,tsx}", "shared/**/*.ts"],
-      exclude: ["src/**/*.test.{ts,tsx}", "src/test-setup.ts"],
+      // CX-1（テストのファイル）
+      exclude: ["src/**/*.test.{ts,tsx}", "shared/**/*.test.ts", "src/test-setup.ts"],
       thresholds: { lines: 100, branches: 100, functions: 100, statements: 100 },
     },
   },

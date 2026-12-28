@@ -11,7 +11,18 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
-        bindings: { TEST_MIGRATIONS: migrations },
+        // テスト用のバインディング（詳細設計 auth.md §2.1 #35）。秘密の値はダミー、アドレスは @example.com だけ。
+        // BETTER_AUTH_URL は https のダミーで上書きする（Cookie の Secure・__Secure- を確かめるため。
+        // .test は実在しない予約済みの名前）。http: の場合は UT-AU-051 が別の env で確かめる。
+        bindings: {
+          TEST_MIGRATIONS: migrations,
+          BETTER_AUTH_URL: "https://app.example.test",
+          BETTER_AUTH_SECRET: "x".repeat(32),
+          GOOGLE_CLIENT_ID: "test-client-id.apps.googleusercontent.com",
+          GOOGLE_CLIENT_SECRET: "x".repeat(32),
+          ALLOWED_EMAILS: "member@example.com,admin@example.com",
+          ADMIN_EMAILS: "admin@example.com",
+        },
       },
     }),
   ],

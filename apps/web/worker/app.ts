@@ -1,9 +1,15 @@
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import type { DbHealthResponse, HealthResponse } from "../shared/api";
+import { authRoutes } from "./auth/routes";
 import { appMeta } from "./db/schema";
+import { noStore } from "./middleware/no-store";
 
+// 登録の順番は詳細設計 auth.md §3.3。PR-3 では noStore と /api/auth だけ（①〜④ は PR-4）。
 export const app = new Hono<{ Bindings: Env }>().basePath("/api");
+
+app.use("*", noStore);
+app.route("/auth", authRoutes);
 
 app.get("/health", (c) => c.json<HealthResponse>({ status: "ok" }));
 

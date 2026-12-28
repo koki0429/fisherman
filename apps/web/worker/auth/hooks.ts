@@ -6,38 +6,39 @@ import { isAllowedEmail, type EmailListEnv } from "./allowlist";
 // Better Auth のデータベースのフック（databaseHooks）の中身（詳細設計 auth.md §2.1 #5・§2.3）。
 // - 保存の直前に、保存しない項目（本名・画像・OAuth のトークン・IP アドレス・ブラウザの情報）を空にする（NFR-005）
 // - 利用者・セッションを作る直前に、許可アドレスで止める（FR-002・FR-003）
-// better-auth はまだ入れていないので、型は使う項目だけを自前で書く（Better Auth の設定につなぐのは PR-3）。
+// 型は使う項目だけを書く。Better Auth（1.7.32）のフックの引数の型（optional の項目は undefined も取りうる）を
+// そのまま受けられる形にしてあり、worker/auth/config.ts で databaseHooks に渡して型を確かめる。
 // 空にする関数は、data に入っている項目だけを空にし、ない項目は足さない（更新のときに余計な列を書かないため）。
 
-// フックの戻り値。{ data } は保存する値、false は保存を止める。
+// フックの戻り値。{ data } は保存する値、false は保存を止める（Better Auth の戻り値の型の一部）。
 export type HookResult<T> = { data: T } | false;
 
 export interface UserData {
   [key: string]: unknown;
-  name?: string;
-  image?: string | null;
+  name?: string | undefined;
+  image?: string | null | undefined;
 }
 
 export interface UserCreateData extends UserData {
   email: string;
-  emailVerified?: boolean;
+  emailVerified?: boolean | undefined;
 }
 
 export interface AccountData {
   [key: string]: unknown;
-  accessToken?: string | null;
-  refreshToken?: string | null;
-  idToken?: string | null;
-  accessTokenExpiresAt?: Date | null;
-  refreshTokenExpiresAt?: Date | null;
-  scope?: string | null;
-  password?: string | null;
+  accessToken?: string | null | undefined;
+  refreshToken?: string | null | undefined;
+  idToken?: string | null | undefined;
+  accessTokenExpiresAt?: Date | null | undefined;
+  refreshTokenExpiresAt?: Date | null | undefined;
+  scope?: string | null | undefined;
+  password?: string | null | undefined;
 }
 
 export interface SessionData {
   [key: string]: unknown;
-  ipAddress?: string | null;
-  userAgent?: string | null;
+  ipAddress?: string | null | undefined;
+  userAgent?: string | null | undefined;
 }
 
 export interface SessionCreateData extends SessionData {

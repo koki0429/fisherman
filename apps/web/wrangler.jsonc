@@ -18,6 +18,14 @@
   // 期限切れの verification の行を消す（詳細設計 auth.md §2.5）。
   // triggers は env.staging・env.production に引き継がれる（wrangler 4.176.2 で確認。auth.md §2.5・C-11）
   "triggers": { "crons": ["0 19 * * *"] },
+  // 秘密でない設定（詳細設計 auth.md §2.1 #33・§6.5）。vars は env.staging・env.production に引き継がれないので、
+  // 環境ごとに書く。シークレット（BETTER_AUTH_SECRET・GOOGLE_CLIENT_SECRET・ALLOWED_EMAILS・ADMIN_EMAILS）は
+  // ここに書かない（ローカルは .dev.vars、本番・ステージングは wrangler secret put）。
+  // ローカル用。GOOGLE_CLIENT_ID はダミー（本物の Google でログインを試すときは、.dev.vars で上書きする）
+  "vars": {
+    "BETTER_AUTH_URL": "http://localhost:5173",
+    "GOOGLE_CLIENT_ID": "local-dev.apps.googleusercontent.com",
+  },
   // ローカル開発・テスト用（`--local` では database_id は使われない）
   "d1_databases": [
     {
@@ -30,6 +38,12 @@
   "env": {
     "staging": {
       "name": "fisherman-staging",
+      // TODO(FND-011): 指示者の workers.dev のサブドメインと、Google の OAuth のクライアント ID に置き換える
+      // （リポジトリは公開なので、この URL も公開される。許可アドレス以外は何も見られない）
+      "vars": {
+        "BETTER_AUTH_URL": "https://fisherman-staging.REPLACE_WITH_SUBDOMAIN.workers.dev",
+        "GOOGLE_CLIENT_ID": "REPLACE_WITH_GOOGLE_CLIENT_ID",
+      },
       "d1_databases": [
         {
           "binding": "DB",
@@ -42,6 +56,11 @@
     },
     "production": {
       "name": "fisherman-production",
+      // TODO(FND-011): staging と同じ
+      "vars": {
+        "BETTER_AUTH_URL": "https://fisherman-production.REPLACE_WITH_SUBDOMAIN.workers.dev",
+        "GOOGLE_CLIENT_ID": "REPLACE_WITH_GOOGLE_CLIENT_ID",
+      },
       "d1_databases": [
         {
           "binding": "DB",
