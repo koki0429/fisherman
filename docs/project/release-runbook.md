@@ -3,6 +3,7 @@
 | 版 | 日付 | 作成 | 承認 | 変更内容 |
 |---|---|---|---|---|
 | 0.1 | 2026-12-28 | Claude（文書担当） | 未承認 | 初版（FND-011。CR-004・ADR-0007・基本設計 §7.6 の手順を、コピーして使えるコマンドにした） |
+| 0.2 | 2026-12-28 | Claude（文書担当） | 未承認 | レビューの指摘を反映（版の ID を付けた戻し方、§2.1 のフォルダー名、`d1 export` の署名付き URL の扱い、`--update-config=false` ほか）。答えが出た要確認を反映（§6.1） |
 
 この手順書は、指示者が **12/30 にステージング**、**12/31 に本番** へ、自分のパソコンのターミナルから手でデプロイするためのものです（FND-011 の受入基準「指示者が手順書どおりに、自分の端末からステージング・本番へデプロイできる」。CR-004）。
 
@@ -19,6 +20,7 @@
 
 - コマンドは、そのままコピーできるコードブロックで書き、上に「何をするか」を 1 行で書きます。
 - **中止する** と書いた所で条件に合わなければ、そこで止めて、統括 PM（Claude Duet）に「どの手順で、何が出たか」を伝えてください（秘密の値やトークンは貼らない）。
+- **`wrangler d1 export` の出力は、どこにも貼りません。** 書き出しのとき、D1 の全体（個人情報を含む）を 1 時間ダウンロードできる **署名付きの URL** が画面に出ることがあります。この URL を知っている人は誰でもデータを取れるので、チャット（統括 PM を含む）・GitHub・メモに貼らず、人にも見せません。書き出しで何か問題が出たときは、エラーの種類（URL を含まない 1 行）だけを伝えます。
 - 「要確認」は、手順書を書いた時点で確かめられなかった所です（一覧は §6）。
 
 ### 0.3 全体の流れ
@@ -67,7 +69,7 @@ corepack enable
 3. **API トークン** を作る（ダッシュボードの「My Profile」→「API Tokens」→「Create Token」→ カスタムのトークン。画面の名前は要確認）。
    - 権限: デプロイとマイグレーションに要るものだけ。想定は「Account / Workers Scripts / Edit」と「Account / D1 / Edit」（**正式な名前と、これで足りるかは要確認**。足りないと wrangler が権限のエラーを出すので、そのときは統括 PM に、出たエラーの文だけを伝える）。
    - 対象のアカウント: 自分のアカウントだけ。
-   - 有効期限: デプロイのたびに短い期限（例: 1 日）で作る。少なくとも 2027-01-31 までにする（U-07 = 推奨どおり）。
+   - 有効期限: デプロイのたびに短い期限（例: 1 日）で作る。**長くても 2027-01-31 まで** にする（U-07 = 推奨どおり）。
    - 作ったトークンはパスワード管理にだけ保存する。
 
 ### 1.3 Google の準備（ログイン）
@@ -84,8 +86,8 @@ https://fisherman-staging.<サブドメイン>.workers.dev/api/auth/callback/goo
 https://fisherman-production.<サブドメイン>.workers.dev/api/auth/callback/google
 ```
 
-- **クライアント ID**（公開してよい値。`wrangler.jsonc` に書く）と **クライアント シークレット**（秘密。パスワード管理にだけ置く）を控える。
-- ステージングと本番で同じ OAuth クライアントを使う想定（`wrangler.jsonc` の両方の環境に同じ仮の値 `REPLACE_WITH_GOOGLE_CLIENT_ID` がある）。分けるかは要確認。
+- **クライアント ID**（公開してよい値。`wrangler.jsonc` に書く。基本設計 §6.5）と **クライアント シークレット**（秘密。パスワード管理にだけ置く）を控える。秘密情報はクライアント シークレットだけです。
+- OAuth クライアントは、ステージングと本番で **分けません**。1 つのクライアントに、上のリダイレクト URI を 3 つとも登録します（基本設計 §6.5）。`wrangler.jsonc` の両方の環境に、同じクライアント ID を入れます。
 
 ## 2. D1 を作り、ID などをリポジトリに入れる（12/30 の前半）
 
@@ -97,7 +99,7 @@ https://fisherman-production.<サブドメイン>.workers.dev/api/auth/callback/
 | `env.staging.vars` | `GOOGLE_CLIENT_ID` | `REPLACE_WITH_GOOGLE_CLIENT_ID` | §1.3 のクライアント ID |
 | `env.staging.d1_databases` | `database_id` | `REPLACE_WITH_STAGING_DATABASE_ID` | 下の 2.1 で作る `fisherman-staging` の ID |
 | `env.production.vars` | `BETTER_AUTH_URL` | `https://fisherman-production.REPLACE_WITH_SUBDOMAIN.workers.dev` | 同じサブドメインに |
-| `env.production.vars` | `GOOGLE_CLIENT_ID` | `REPLACE_WITH_GOOGLE_CLIENT_ID` | 同じクライアント ID（§1.3 の注） |
+| `env.production.vars` | `GOOGLE_CLIENT_ID` | `REPLACE_WITH_GOOGLE_CLIENT_ID` | 同じクライアント ID（クライアントは分けない。§1.3） |
 | `env.production.d1_databases` | `database_id` | `REPLACE_WITH_PRODUCTION_DATABASE_ID` | 下の 2.1 で作る `fisherman-production` の ID |
 
 最上位の `vars`・`d1_databases`（`fisherman-local` など）はローカル用なので、変えません。
@@ -106,24 +108,31 @@ https://fisherman-production.<サブドメイン>.workers.dev/api/auth/callback/
 
 D1 を作るのにも wrangler（`node_modules` の中）とトークンを使うので、§3.1 の手順 1〜4、手順 6（初回）、手順 7 の `pnpm install` だけ（ビルドは不要）、手順 9（`cd apps/web` と `wrangler whoami` まで）を先に行ってから、次を実行します。手順 6 の `REPLACE_WITH_` の確認は、このときは値がまだ仮なので飛ばします。本番の D1 も、ここでまとめて作っておくと、PR が 1 回で済みます（空の D1 を作るだけで、本番の Worker はまだ作られません）。
 
+- **手順 4 のフォルダー名は、§3 と別の名前にします**（例: `~/fisherman-deploy-20261230-d1`）。同じ日に §3 で `~/fisherman-deploy-20261230-staging` へ取り出すとき、同じ名前のフォルダーがあると `git clone` が失敗するためです。手順 4 の 2 つのコマンドの、フォルダー名の所を替えて実行します。
+
 ```sh
-# ステージングの D1 を作る（表示される database_id を控える）
-pnpm exec wrangler d1 create fisherman-staging
+# d1 create の使い方を表示する（ネットワークは使わない）。OPTIONS に --update-config があることを確かめる
+pnpm exec wrangler d1 create --help
 ```
 
 ```sh
-# 本番の D1 を作る（表示される database_id を控える）
-pnpm exec wrangler d1 create fisherman-production
+# ステージングの D1 を作る（表示される database_id を控える。設定ファイルは書き換えない）
+pnpm exec wrangler d1 create fisherman-staging --update-config=false
 ```
 
-- 「Would you like Wrangler to add it on your behalf?」（設定ファイルに書き足すか）と聞かれたら、**`n`** と答えます。取り出したフォルダーのファイルを変えないためです（値は PR で入れる）。
-- 場所の指定（`--location`）は付けません（設計で決めていない。要確認）。
-- 終わったら §3.1 の手順 12 のとおり、トークンを消して端末を閉じます。
+```sh
+# 本番の D1 を作る（表示される database_id を控える。設定ファイルは書き換えない）
+pnpm exec wrangler d1 create fisherman-production --update-config=false
+```
+
+- `--update-config=false` は、取り出したフォルダーの `wrangler.jsonc` を wrangler に書き換えさせないためです（値は PR で入れる）。付けないと「Would you like Wrangler to add it on your behalf?」と聞かれ、Enter だけを押すと書き換えられます。`--help` に `--update-config` がないときは **中止する**（入っている wrangler が想定の 4.176.2 と違う）。
+- 場所の指定（`--location`）は付けません（Cloudflare に任せる）。
+- 終わったら §3.1 の手順 12 のとおり、トークンを消して端末を閉じます。このフォルダーは、§3 では使いません。
 
 ### 2.2 値をリポジトリに入れる（PR）
 
 1. 控えた値（サブドメイン・クライアント ID・D1 の ID 2 つ。どれも秘密ではない）を、統括 PM に伝え、PM が `wrangler.jsonc` を直す PR を作ります。
-   - ただし、`docs/project/status.md` の「12/24 の指示者の作業」には「クライアント ID とシークレットはチャットや GitHub に貼らない」とあり、基本設計 §6.5 の「クライアント ID は公開してよい」と食い違います。クライアント ID をチャットで伝えてよいか、指示者が自分で `wrangler.jsonc` を直すかは **要確認**（シークレットは、どちらの場合もチャットに貼らない）。
+   - クライアント ID は公開してよい値なので、チャットで伝えてかまいません（基本設計 §6.5。`wrangler.jsonc` に書いて公開リポジトリに入る）。**クライアント シークレットは、チャットにも GitHub にも貼りません。**
 2. PR の差分が、上の表の 6 か所だけであることを確かめ、CI が通ったら、指示者が承認してマージします。
 
 ## 3. ステージングにデプロイする（12/30）
@@ -162,7 +171,7 @@ git rev-parse HEAD
 **手順 5. 差分の起点（前回デプロイしたコミット）を読む**
 
 - **初回（その環境にまだデプロイしたことがない）**: 起点はありません。手順 6 の「初回」を行います。12/30 のステージングと 12/31 の本番は、どちらも初回です。
-- **2 回目から**: ブラウザで Cloudflare のダッシュボードにログインし（`wrangler login` は使わない）、その環境の Worker（`fisherman-staging`）のデプロイの履歴から、**コミットのハッシュの付いた最新の行** のハッシュを読みます（手順 11 で付けたもの）。以下では `<前回>` と書きます。シークレットの設定でも行が増えることがあるので、ハッシュの付いた行を選びます。ハッシュが表示されないと分かったとき（要確認 C-10）は、手順 14 でパスワード管理のメモに残したハッシュを使います。`docs/release/` の記録と食い違ったら **中止する**。
+- **2 回目から**: 前回の手順 14 でパスワード管理のメモに残した、前回デプロイしたコミットのハッシュを読みます。以下では `<前回>` と書きます。`docs/release/` の記録と食い違ったら **中止する**。このハッシュが本当に今動いているものかは、トークンを読み込ませたあと（手順 9 の最後）に、`wrangler deployments list` の Message 欄で確かめます（wrangler は install のあとでないと動かないため）。
 
 **手順 6. 差分を確かめる（まだ install もビルドもしない）**
 
@@ -217,9 +226,11 @@ git ls-files | grep -E '(^|/)\.env'
 ```
 
 ```sh
-# 取り出したフォルダーにも .env* と .dev.vars がないことを確かめる。何も出なければよい（.dev.vars があると、ビルドで配布物に写される）
-find . -name '.env*' -o -name '.dev.vars' | grep -v node_modules
+# 取り出したフォルダーに .env* と .dev.vars* がないことを確かめる（.dev.vars があると、ビルドで配布物に写される）
+find . \( -name '.env*' -o -name '.dev.vars*' \) -not -path '*/node_modules/*'
 ```
+
+- 出てよいのは `./apps/web/.dev.vars.example`（ダミーの値の見本。リポジトリにある）の 1 行だけです。ほかに出たら **中止する**。
 
 ```sh
 # wrangler.jsonc に、デプロイのときにコマンドを動かす項目（"build"）がないことを確かめる。何も出なければよい（CI ではまだ検査していない。要確認）
@@ -306,6 +317,22 @@ cd apps/web
 pnpm exec wrangler whoami
 ```
 
+成功すると、次のように出ます（入っている wrangler 4.176.2 の中身で確かめた形。絵文字や細かい文は変わることがある）。
+
+- 1 行目: `You are logged in with an User API Token, ...` か `... Account API Token, ...`（API トークンでつながったこと。メールアドレスが読めないという文が付くことがあるが、デプロイには関係しない）。
+- **アカウントの表**: 「Account Name」と「Account ID」の列があり、ID が §1.2 で控えたアカウント ID と同じ 1 行だけ。
+- **トークンの権限**: `To see token permissions visit https://dash.cloudflare.com/...` の行（API トークンのときは、権限の一覧の代わりに、ダッシュボードのトークンの画面の場所が出る）。
+- エラー（`Authentication error` など）が出た、表のアカウント ID が違う、表に 2 行以上ある、のどれかなら **中止する**。
+
+2 回目から（その環境にデプロイしたことがあるとき）は、今動いているのが `<前回>` であることを確かめます。
+
+```sh
+# その環境のデプロイの履歴（最新の 10 件。古い順で、いちばん下が最新）を表示する
+pnpm exec wrangler deployments list --env staging
+```
+
+- 各行の `Source` を見ます。`Secret Change` はシークレットの設定、`Rollback` は戻した行で、それ以外（`Upload` など）がデプロイの行です。デプロイの行のうち **いちばん新しい行の `Message` 欄**（その行の `Version(s)` の下の `Message` でもよい）が `<前回>` と同じならよい。違う、または `Rollback` の行がそれより新しいときは **中止する**。
+
 **手順 10. D1 を書き出してから、マイグレーションを当てる**（HNS-032）
 
 書き出したファイルには個人情報が入るので、**リポジトリと Claude Code の作業ディレクトリの外** に保存します（例: `~/fisherman-backups/`）。デプロイ用の OS の利用者のフォルダーなら、AI からは読めません。
@@ -316,11 +343,19 @@ mkdir -p ~/fisherman-backups
 ```
 
 ```sh
+# まだ当てていないマイグレーションを一覧する（初回は 0000_init・0001_auth・0002_features の 3 つ）
+pnpm exec wrangler d1 migrations list fisherman-staging --env staging --remote
+```
+
+- **3 つとも未適用と出たとき**（初回の、まだ何も入っていない D1）は、次の書き出しを飛ばしてよい。それ以外のときは、必ず書き出します。
+
+```sh
 # ステージングの D1 の全体（スキーマとデータ）を書き出す。--remote を忘れるとローカルの D1 が対象になる
 pnpm exec wrangler d1 export fisherman-staging --env staging --remote --output ~/fisherman-backups/staging-$(date -u +%Y%m%dT%H%M%SZ).sql
 ```
 
-- 初回の D1 は空です。空のときの書き出しの動き（空のファイルになるか、エラーになるか）は要確認。エラーになったときに初回だけ飛ばしてよいかは、統括 PM を通じて PM の判断を受けてください。
+- **この出力は貼らない・人に見せない・チャットに送らない**（§0.2）。書き出しの途中で、D1 の全体を 1 時間ダウンロードできる署名付きの URL が画面に出ることがあるためです。終わったら、`clear` で画面を消してから次に進みます。
+- 書き出したファイルが `~/fisherman-backups/` にあり、空でないことは、`ls -l ~/fisherman-backups/` の大きさで確かめます（中身は開いて人に見せない）。
 
 ```sh
 # マイグレーションの直前の時刻（UTC）を表示して控える（§5.2 で D1 を戻すときに使う）
@@ -328,14 +363,11 @@ date -u +%Y-%m-%dT%H:%M:%SZ
 ```
 
 ```sh
-# まだ当てていないマイグレーションを一覧する（初回は 0000_init・0001_auth・0002_features の 3 つ）
-pnpm exec wrangler d1 migrations list fisherman-staging --env staging --remote
-```
-
-```sh
 # マイグレーションを当てる（確認を聞かれたら、一覧が上と同じであることを見てから進める）
 pnpm exec wrangler d1 migrations apply fisherman-staging --env staging --remote
 ```
+
+- 初回は、ここから手順 11-2 でシークレットを入れ終わるまでの間、`/api` が 500 を返すのは **正常** です（Worker が要る秘密の値がまだないため）。この間に画面で確かめず、§3.2 はシークレットを入れたあとに行います。
 
 初回だけ、D1 の Time Travel（過去の時点に戻す機能）の情報を表示し、基本設計 §7.3 の「無料プランは 7 日」と矛盾しないことを確かめます（C-01 の ②。結果を統括 PM に伝える）。
 
@@ -351,7 +383,7 @@ pnpm exec wrangler d1 time-travel info fisherman-staging --env staging
 pnpm exec wrangler deploy --env staging --message "<今回>"
 ```
 
-- `--message` は、入っている wrangler 4.176.2 にあることを確かめた。ダッシュボードの履歴に表示されるかは要確認（C-10）。
+- `--message` で付けたハッシュは、`wrangler deployments list` の `Message` 欄で確かめます（手順 11-2 の最後。C-10）。
 - 表示された URL が `https://fisherman-staging.<サブドメイン>.workers.dev` であることを確かめます。
 
 **手順 11-2. シークレットを入れる（初回と、値を変えるとき）**
@@ -398,6 +430,17 @@ pnpm exec wrangler secret list --env staging
 
 - 許可アドレスを変えるとき（メンバーの追加・削除）も、手順 1〜9・12 のあとで、`ALLOWED_EMAILS` を入れ直します。
 
+最後に、デプロイの履歴を表示して、今回のハッシュと、戻すときに使う版の ID を確かめます。
+
+```sh
+# デプロイの履歴（古い順で、いちばん下が最新）を表示する
+pnpm exec wrangler deployments list --env staging
+```
+
+- デプロイの行（`Source` が `Secret Change`・`Rollback` でない行）のうち、いちばん新しい行の `Message` 欄に `<今回>` が出ていればよい。出ていなければ **中止する**（`--message` が効いていない）。
+- `wrangler secret put` を 1 回するたびに、`Source` が `Secret Change` の行（同じコードで、シークレットだけを変えた新しい版）が 1 つ増えます。初回はデプロイの行の下に 4 つ増えるのが正常です。
+- **いちばん下の行の `Version(s)` の版の ID**（`(100%)` のあとの英数字。秘密ではない）を控えます。これが「今回のコードと、すべてのシークレットがそろった版」で、次のデプロイで問題が出たときに §5.1 で戻す先になります。
+
 **手順 12. トークンを消し、端末を閉じる**
 
 ```sh
@@ -417,7 +460,7 @@ exit
 
 **手順 14. 記録する**
 
-- ダッシュボードの `fisherman-staging` のデプロイの履歴に、`<今回>` の付いた行があることを確かめます（次のデプロイの手順 5 の起点）。表示されないときは、`<今回>` をパスワード管理のメモ（AI が読めない場所）に残します（C-10）。
+- `<今回>` と、手順 11-2 の最後で控えた版の ID を、環境の名前と日時とともに、パスワード管理のメモ（AI が読めない場所）に残します。`<今回>` は次のデプロイの手順 5 の起点に、版の ID は §5.1 の戻す先に使います。
 - 日時・コミットのハッシュ・環境・結果を統括 PM に伝え、PM が `docs/release/` に記録します（参考の記録で、起点には使わない）。
 
 ### 3.2 デプロイのあとの確かめ（ステージング）
@@ -485,30 +528,36 @@ curl -s -o /dev/null -w '%{http_code}\n' <URL>/api/health
 | 手順 | ステージング | 本番 |
 |---|---|---|
 | 4 | `~/fisherman-deploy-20261230-staging` | 例: `~/fisherman-deploy-20261231-production` |
-| 5 | 起点は `fisherman-staging` の履歴 | 起点は `fisherman-production` の履歴（12/31 は初回）。あわせて、ステージングに出したハッシュと同じであることを `git diff --stat <ステージングに出したハッシュ> <今回>` で確かめる（何も出なければ同じ） |
+| 5 | 起点はメモの `fisherman-staging` の行 | 起点はメモの `fisherman-production` の行（12/31 は初回）。あわせて、ステージングに出したハッシュと同じであることを `git diff --stat <ステージングに出したハッシュ> <今回>` で確かめる（何も出なければ同じ） |
 | 6 | `"staging"` の範囲の `REPLACE_WITH_` | `"production"` の範囲の `REPLACE_WITH_` |
 | 7 | `CLOUDFLARE_ENV=staging pnpm build` | `CLOUDFLARE_ENV=production pnpm build` |
 | 8 | `fisherman-staging` | `"targetEnvironment":"production"`、`"name":"fisherman-production"`、`"database_name":"fisherman-production"`、URL は `https://fisherman-production.<サブドメイン>.workers.dev` |
-| 10 | `fisherman-staging --env staging` | `fisherman-production --env production`（書き出しのファイル名も `production-...`） |
+| 9 | `deployments list --env staging`（2 回目から） | `deployments list --env production`（2 回目から） |
+| 10 | `fisherman-staging --env staging` | `fisherman-production --env production`（書き出しのファイル名も `production-...`。初回で 3 つとも未適用なら書き出しを飛ばしてよい。出力は貼らない） |
 | 11 | `--env staging` | `--env production` |
-| 11-2 | `--env staging` | `--env production`。`BETTER_AUTH_SECRET` はステージングとは別の値にする（同じコマンドでその場で作れば別になる） |
-| 14 | `fisherman-staging` の履歴 | `fisherman-production` の履歴 |
+| 11-2 | `--env staging` | `--env production`。`BETTER_AUTH_SECRET` はステージングとは別の値にする（同じコマンドでその場で作れば別になる）。最後の `deployments list` も `--env production` |
+| 14 | メモに `fisherman-staging` の行を残す | メモに `fisherman-production` の行を残す |
 
-本番の手順 10・11・11-2 のコマンド（コピー用）:
+本番の手順 9（2 回目から）・10・11・11-2 のコマンド（コピー用）:
 
 ```sh
-# 本番の D1 を書き出す（リポジトリの外へ）
+# 本番のデプロイの履歴を表示する（2 回目から。デプロイの行のいちばん新しい Message が <前回> ならよい）
+pnpm exec wrangler deployments list --env production
+```
+
+```sh
+# 本番の、まだ当てていないマイグレーションを一覧する（3 つとも未適用なら、次の書き出しを飛ばしてよい）
+pnpm exec wrangler d1 migrations list fisherman-production --env production --remote
+```
+
+```sh
+# 本番の D1 を書き出す（リポジトリの外へ。出力は貼らない・人に見せない。終わったら clear）
 pnpm exec wrangler d1 export fisherman-production --env production --remote --output ~/fisherman-backups/production-$(date -u +%Y%m%dT%H%M%SZ).sql
 ```
 
 ```sh
 # マイグレーションの直前の時刻（UTC）を表示して控える
 date -u +%Y-%m-%dT%H:%M:%SZ
-```
-
-```sh
-# 本番の、まだ当てていないマイグレーションを一覧する
-pnpm exec wrangler d1 migrations list fisherman-production --env production --remote
 ```
 
 ```sh
@@ -546,6 +595,11 @@ pnpm exec wrangler secret put ADMIN_EMAILS --env production
 pnpm exec wrangler secret list --env production
 ```
 
+```sh
+# 本番のデプロイの履歴を表示する（デプロイの行の Message が <今回>。いちばん下の行の版の ID を控える）
+pnpm exec wrangler deployments list --env production
+```
+
 ### 4.3 本番のあとの確かめ
 
 - §3.2 を、`<URL>` を `https://fisherman-production.<サブドメイン>.workers.dev` にして行います。ただし、本番に試しの投稿を残したくないときは、5〜7 の投稿・通報は 1 件だけにして、運営者が非表示にします（消す手順はまだない）。
@@ -558,9 +612,19 @@ pnpm exec wrangler secret list --env production
 
 ### 5.1 Worker（プログラム）だけを前の版に戻す
 
+**版の ID を付けずに `wrangler rollback` だけを実行しません。** `wrangler secret put` のたびに `Secret Change` の版が増えるため、ID なしで戻すと「直前の版」＝ **同じコードのまま、シークレットが 1 つ足りない版** に戻ることがあるためです。戻す先の版の ID を先に確かめます。
+
 ```sh
-# 直前の安定した版に戻す（理由のメッセージを聞かれたら、短く書く。確認を聞かれたら、戻す先の版を見てから進める）
-pnpm exec wrangler rollback --env <環境>
+# デプロイの履歴（古い順で、いちばん下が最新）を表示して、戻す先の版の ID を探す
+pnpm exec wrangler deployments list --env <環境>
+```
+
+- 戻す先は **前回のデプロイ** です。`Message` 欄が `<前回>`（パスワード管理のメモにあるハッシュ）のデプロイの行を探し、そこから、`Message` 欄が `<今回>` のデプロイの行の **直前** までのうち、いちばん下（新しい）の行の `Version(s)` の版の ID を使います（前回のデプロイのあとにシークレットを入れていれば、その `Secret Change` の行。前回の手順 14 でメモに残した版の ID と同じになるはず）。
+- メモの版の ID と違う、`<前回>` の行が一覧（最新の 10 件）にない、のどちらかなら **中止する**（統括 PM に伝える）。
+
+```sh
+# 確かめた版に戻す（理由のメッセージを聞かれたら、短く書く。確認を聞かれたら、戻す先の版の ID が上と同じかを見てから進める）
+pnpm exec wrangler rollback <版の ID> --env <環境>
 ```
 
 - これは D1 のデータもマイグレーションも戻しません（wrangler も警告を出す）。マイグレーションを当てたあとの版から、当てる前の版に戻すと、プログラムと D1 の形が合わなくなることがあります。そのときは統括 PM に伝え、5.2 と合わせて判断します。
@@ -568,7 +632,7 @@ pnpm exec wrangler rollback --env <環境>
 
 ### 5.2 D1 のデータを過去の時点に戻す（Time Travel）
 
-- 無料プランでは、**過去 7 日以内** の時点にだけ戻せます（基本設計 §7.3）。**戻した時点より後の書き込みは、すべて消えます。** 戻す前に、手順 10 と同じコマンドで、今の D1 を書き出しておきます。
+- 無料プランでは、**過去 7 日以内** の時点にだけ戻せます（基本設計 §7.3）。**戻した時点より後の書き込みは、すべて消えます。** 戻す前に、手順 10 と同じコマンドで、今の D1 を書き出しておきます（出力は貼らない。§0.2）。
 - 戻す時刻は、手順 10 で控えた「マイグレーションの直前の時刻」などを使います。
 
 ```sh
@@ -576,7 +640,15 @@ pnpm exec wrangler rollback --env <環境>
 pnpm exec wrangler d1 time-travel restore fisherman-<環境> --env <環境> --timestamp=<戻す時刻>
 ```
 
-- 7 日より前に戻したいときは、手順 10 で書き出したファイルしかありません。そのファイルから戻す手順は、まだ決めていません（要確認）。
+- 7 日より前に戻したいときは、手順 10 で書き出したファイルしかありません。そのファイルから戻すときは、次の **案** で行います（まだ試していない。行う前に統括 PM を通じて PM・指示者が判断する）。
+  1. 新しい空の D1 を作る（§2.1 と同じく `--update-config=false` を付ける。名前は例: `fisherman-<環境>-restore-<日付>`）。
+  2. 書き出したファイルを、新しい D1 に流し込む（下のコマンド）。
+  3. `wrangler.jsonc` のその環境の `database_id` を新しい D1 の ID に替える PR を作り、マージしてから、§3.1 の手順でデプロイし直す（今の D1 は消さずに残す）。
+
+```sh
+# 書き出したファイルを、新しい D1 に流し込む（案。<新しい D1 の名前> と <書き出したファイル> を替える。--remote を忘れるとローカルの D1 が対象になる）
+pnpm exec wrangler d1 execute <新しい D1 の名前> --remote --file <書き出したファイル>
+```
 
 ### 5.3 シークレットの値を間違えたとき
 
@@ -593,14 +665,19 @@ pnpm exec wrangler d1 time-travel restore fisherman-<環境> --env <環境> --ti
 |---|---|---|
 | §1.1 | pnpm の入れ方（corepack を想定） | 指示者のパソコンに合わせる |
 | §1.2 | API トークンの画面の名前と、権限の正式な名前（Workers Scripts の編集・D1 の編集で足りるか） | ADR-0007 で「手順書を書くときに公式ページで確かめる」としたが、この手順書の作成の環境はネットワークにつながらず確かめていない。PM が公式ページで確かめて直す |
-| §1.3 | ステージングと本番で OAuth クライアントを分けるか | 今は同じクライアントの想定 |
-| §2.1 | D1 の場所の指定（`--location`） | 設計で決めていない。付けない |
-| §2.2 | クライアント ID をチャットで伝えてよいか（`status.md` と基本設計 §6.5 の食い違い） | 統括 PM が指示者に確かめる |
 | §3.1 手順 6 | `wrangler.jsonc` に `"build"` がないことの CI の検査（基本設計 §7.6 の 8 では「CI でも検査する」） | 2026-12-28 時点の `ci.yml` にはない。人の目で確かめる |
-| §3.1 手順 10 | 空の D1 を書き出したときの動き | 初回に分かる。エラーなら PM が判断する |
-| §3.1 手順 5・11・14（C-10） | `--message` のハッシュが、ダッシュボードの履歴に出るか。シークレットの設定で履歴の行が増えるか | `--message` が wrangler 4.176.2 にあることは、入れた wrangler の中身で確かめた。表示はステージングで確かめる |
 | §3.1 手順 8（C-08） | 生成される設定の場所 | 2026-12-28 にローカルで `CLOUDFLARE_ENV=staging pnpm build` を行い、`apps/web/.wrangler/deploy/config.json` が `../../dist/fisherman/wrangler.json` を指すこと、`targetEnvironment` が `staging`、`name` が `fisherman-staging`、`"build"` がないことを確かめた（設計の「`dist/` の中の `wrangler.json`」は `dist/fisherman/wrangler.json`）。本物のデプロイでも同じかは、12/30 に確かめる |
 | §3.2（C-F02） | OpenFreeMap が読みに行くホストが `tiles.openfreemap.org` だけか | ステージングのブラウザで確かめる |
 | §3.2 | CPU 時間を見る画面と項目の名前 | ステージングで確かめる |
 | §4.1 | リリース記録の版の名前。使用量の監視（FND-013）を公開前に作るか | PM・指示者が決める |
-| §5.2 | 書き出したファイルから D1 を戻す手順 | まだ決めていない |
+
+### 6.1 答えが出たもの（0.2 で反映）
+
+| 所 | 内容 | 答え |
+|---|---|---|
+| §1.3 | ステージングと本番で OAuth クライアントを分けるか | 分けない。1 つのクライアントにリダイレクト URI を 3 つ（基本設計 §6.5） |
+| §2.2 | クライアント ID をチャットで伝えてよいか | 伝えてよい（公開してよい値。基本設計 §6.5）。秘密情報はクライアント シークレットだけ。`status.md` の食い違いも直した |
+| §2.1 | D1 の場所の指定（`--location`） | 付けない |
+| §3.1 手順 10 | 空の D1 を書き出したときの動き | 初回で `d1 migrations list` が 3 つとも未適用なら、書き出しを飛ばしてよい |
+| §3.1 手順 5・9・11-2・14（C-10） | デプロイのハッシュをどこで確かめるか | `wrangler deployments list` の `Message` 欄。シークレットの設定のたびに `Secret Change` の行が増える（レビューの指摘。`Message`・`Secret Change` の表示があることは、入っている wrangler 4.176.2 の中身で確かめた） |
+| §5.2 | 書き出したファイルから D1 を戻す手順 | 新しい D1 に `d1 execute --remote --file` で流し込む案（まだ試していない） |

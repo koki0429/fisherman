@@ -108,7 +108,7 @@ MVP の範囲（案）:
    - 移行の後（指示者の作業）: main のルールセット（HNS-042）、フォークからの PR でワークフローを動かす前の承認（HNS-043 (1)）、push protection（HNS-043 (4)）を設定する。ルールセットを先に作ると最初の push が拒否されるため、この順にする。
    - 新しいリポジトリでは、Claude Code の gh のトークン（HNS-005）、Dependabot、CI をつなぎ直す。
 2. **Cloudflare（Q-022 = A）:** 無料アカウントを作る（支払い情報は登録しない）→ Workers の workers.dev サブドメインを決める。API トークンは今は作らない。作るときも GitHub・チャット・AI には渡さない（デプロイ手順で扱う）。
-3. **Google ログイン:** Google Cloud でプロジェクトを作る（請求先アカウントや無料トライアルは登録しない）→ OAuth の同意画面を「外部」「テスト中」で作り、テストユーザーに指示者と釣り仲間 2 名の Gmail を登録する。スコープは既定（openid・email・profile）から増やさない（NFR-005）→ OAuth クライアント ID（ウェブ アプリケーション）を作り、承認済みのリダイレクト URI に次の 3 つを登録する。クライアント ID とシークレットはチャットや GitHub に貼らない。
+3. **Google ログイン:** Google Cloud でプロジェクトを作る（請求先アカウントや無料トライアルは登録しない）→ OAuth の同意画面を「外部」「テスト中」で作り、テストユーザーに指示者と釣り仲間 2 名の Gmail を登録する。スコープは既定（openid・email・profile）から増やさない（NFR-005）→ OAuth クライアント ID（ウェブ アプリケーション）を作り、承認済みのリダイレクト URI に次の 3 つを登録する（ステージングと本番でクライアントを分けない）。クライアント シークレットはチャットや GitHub に貼らない（秘密情報はシークレットだけ。クライアント ID は公開してよい値で、`wrangler.jsonc` に書く。基本設計 §6.5）。
    - `http://localhost:5173/api/auth/callback/google`（ローカル開発）
    - `https://fisherman-staging.<サブドメイン>.workers.dev/api/auth/callback/google`（ステージング）
    - `https://fisherman-production.<サブドメイン>.workers.dev/api/auth/callback/google`（本番）
