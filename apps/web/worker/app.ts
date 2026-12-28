@@ -10,8 +10,10 @@ import { noStore } from "./middleware/no-store";
 import { requireOnboarded } from "./middleware/onboarding";
 import { type AppEnv, requireMember } from "./middleware/session";
 import { checkWriteOrigin } from "./middleware/write-origin";
+import { adminRoutes } from "./routes/admin";
 import { catchRoutes } from "./routes/catches";
 import { meRoutes } from "./routes/me";
+import { reportRoutes } from "./routes/reports";
 import { spotRoutes } from "./routes/spots";
 
 // 登録の順番は詳細設計 auth.md §3.3。
@@ -35,6 +37,8 @@ app.route("/me", meRoutes);
 app.route("/spots", spotRoutes);
 // API-020・021・023（features.md §4.6.1〜4.6.3）
 app.route("/catches", catchRoutes);
+app.route("/reports", reportRoutes);
+app.route("/admin", adminRoutes);
 
 // API-090
 app.get("/health", (c) => c.json<HealthResponse>({ status: "ok" }));
