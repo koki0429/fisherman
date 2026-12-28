@@ -67,8 +67,15 @@ describe("LoginPage", () => {
     expect(button).toBeEnabled();
     // 失敗する前は、ボタンに説明を付けない
     expect(button).not.toHaveAttribute("aria-describedby");
-    // データの部品（API の状態など）がない
-    expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
+    // データは 1 件も出さない: 操作できるものは、このボタンと 2 つのリンクだけ（ヘッダーのメニューや一覧を出さない）
+    expect(screen.getAllByRole("button").map((element) => element.textContent)).toEqual([
+      "Google でログイン",
+    ]);
+    expect(screen.getAllByRole("link").map((element) => element.textContent)).toEqual([
+      "利用規約",
+      "プライバシーポリシー",
+    ]);
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 

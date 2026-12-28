@@ -6,7 +6,6 @@ import type {
   CreatedResponse,
   CreateSpotRequest,
   ErrorCode,
-  HealthResponse,
   MeResponse,
   OnboardingRequest,
   SpotChangesResponse,
@@ -19,14 +18,6 @@ import type {
 import { GOOGLE_AUTH_ORIGIN } from "../shared/auth";
 import { isUuidString } from "../shared/validation/fields";
 import { assignLocation } from "./navigation";
-
-export async function fetchHealth(fetchFn: typeof fetch = fetch): Promise<HealthResponse> {
-  const response = await fetchFn("/api/health");
-  if (!response.ok) {
-    throw new Error(`Health check failed: HTTP ${response.status}`);
-  }
-  return (await response.json()) as HealthResponse;
-}
 
 // 本文から code を読み取れなかったときは "unknown"（詳細設計 auth.md §2.1 #22）
 export type ApiErrorCode = ErrorCode | "unknown";

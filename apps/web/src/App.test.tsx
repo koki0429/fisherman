@@ -1,11 +1,45 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CatchItem } from "../shared/api";
+import { fetchCatches, fetchSpots } from "./api";
 import { App } from "./App";
 
 // UT-AU-111・118・119・124・126（ルートの表）。詳細設計 auth.md §4.6・§6.2
+// UT-FT-115（features.md のルート）と FR-001 の受入基準（ログイン後にタイムラインが表示される）。features.md §4.7.1・§6.2
+
+// 画面の API（釣果・釣り場）は偽物にする（API の実装に頼らない）。/api/me とログアウトは fetch の偽物で返す
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
+  fetchCatches: vi.fn(),
+  fetchSpots: vi.fn(),
+}));
+
+const catchItem: CatchItem = {
+  id: "00000000-0000-4000-8000-000000000001",
+  spot: { id: "00000000-0000-4000-8000-0000000000a1", name: "Moalboal の桟橋" },
+  authorName: "花子",
+  caughtOn: "2026-12-27",
+  species: "アジ",
+  sizeText: null,
+  count: null,
+  body: null,
+  createdAt: Date.UTC(2026, 11, 27, 1, 0),
+  isMine: false,
+  hidden: false,
+  spotHidden: false,
+};
+
+beforeEach(() => {
+  vi.mocked(fetchCatches).mockResolvedValue({
+    status: "ok",
+    catches: [catchItem],
+    nextCursor: null,
+  });
+  vi.mocked(fetchSpots).mockResolvedValue({ status: "ok", spots: [] });
+});
 
 const memberMe = { status: "ok", displayName: "太郎", onboarded: true, isAdmin: false };
 const onboardingMe = { status: "ok", displayName: null, onboarded: false, isAdmin: false };
@@ -22,9 +56,6 @@ function stubApi(meResponses: (() => Response)[]) {
       const next = meResponses[Math.min(meCalls, meResponses.length - 1)];
       meCalls += 1;
       return Promise.resolve(next ? next() : unauthorized());
-    }
-    if (path === "/api/health") {
-      return Promise.resolve(Response.json({ status: "ok" }));
     }
     if (path === "/api/auth/sign-out") {
       return Promise.resolve(Response.json({ success: true }));
@@ -130,20 +161,60 @@ describe("App routes", () => {
 
     expect(await screen.findByRole("button", { name: "Google でログイン" })).toBeInTheDocument();
     expect(pathOf()).toBe("/login");
-    expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "タイムライン" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "ログアウト" })).not.toBeInTheDocument();
+    expect(fetchCatches).not.toHaveBeenCalled();
   });
 
-  it("shows the header and the temporary SCR-04 at / for a member", async () => {
+  // FR-001 の受入基準「ログイン後にタイムラインが表示される」（auth.md §9.1 から引き継いだもの。UT-FT-111・115）
+  it("shows the header with the menu and SCR-04 timeline at / for a member", async () => {
     stubApi([() => Response.json(memberMe)]);
 
     renderApp(["/"]);
 
-    expect(await screen.findByRole("button", { name: "ログアウト" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "fisherman" })).toBeInTheDocument();
-    // SCR-04 の仮の画面は、ログインしたあとに /api/health を読む（HomePage）
-    expect(await screen.findByText("正常")).toHaveAttribute("data-state", "ok");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "タイムライン" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("main")).toContainElement(
+      await screen.findByRole("link", { name: "Moalboal の桟橋" }),
+    );
+    expect(screen.getByText("花子")).toBeInTheDocument();
+    expect(fetchCatches).toHaveBeenCalledExactlyOnceWith({ cursor: null });
+    expect(screen.getByRole("button", { name: "ログアウト" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "メニュー" })).toBeInTheDocument();
     expect(pathOf()).toBe("/");
+  });
+
+  it("resets SCR-06 when the header link moves /catches/new?spotId= to /catches/new", async () => {
+    const user = userEvent.setup();
+    stubApi([() => Response.json(memberMe)]);
+    vi.mocked(fetchSpots).mockResolvedValue({
+      status: "ok",
+      spots: [
+        {
+          id: catchItem.spot.id,
+          name: catchItem.spot.name,
+          lat: 9.9,
+          lng: 123.4,
+          fishingStatus: "unknown",
+          hidden: false,
+        },
+      ],
+    });
+    renderApp([`/catches/new?spotId=${catchItem.spot.id}`]);
+    const spotSelect = await screen.findByRole("combobox", { name: "釣り場" });
+    expect(spotSelect).toHaveValue(catchItem.spot.id);
+    await user.type(screen.getByRole("textbox", { name: "魚の種類" }), "アジ");
+
+    await user.click(screen.getByRole("link", { name: "釣果を投稿" }));
+
+    // 前に選んだ釣り場と入力が残らない（画面を作り直し、釣り場の一覧も読み直す）
+    expect(pathOf()).toBe("/catches/new");
+    await waitFor(() => {
+      expect(fetchSpots).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByRole("combobox", { name: "釣り場" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "魚の種類" })).toHaveValue("");
   });
 
   it("moves / to SCR-03 at /welcome before onboarding, under the header", async () => {
@@ -157,7 +228,8 @@ describe("App routes", () => {
     expect(screen.getByRole("main")).toContainElement(
       screen.getByRole("heading", { name: "はじめての設定" }),
     );
-    expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "タイムライン" })).not.toBeInTheDocument();
+    expect(fetchCatches).not.toHaveBeenCalled();
   });
 
   it("shows notFound for an unknown path to a member", async () => {
@@ -200,7 +272,7 @@ describe("App routes", () => {
     stubApi([() => Response.json(memberMe), unauthorized]);
     renderApp(["/", "/"], 1);
 
-    expect(await screen.findByTestId("health-status")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Moalboal の桟橋" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "ログアウト" }));
     expect(await screen.findByRole("button", { name: "Google でログイン" })).toBeInTheDocument();
     expect(pathOf()).toBe("/login");
@@ -211,14 +283,16 @@ describe("App routes", () => {
 
     expect(await screen.findByRole("button", { name: "Google でログイン" })).toBeInTheDocument();
     expect(pathOf()).toBe("/login");
-    expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
-    expect(screen.queryByText(/近くの釣りスポット/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "タイムライン" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Moalboal の桟橋")).not.toBeInTheDocument();
   });
 });
 
-// UT-AU-119: PR-6 で /welcome を足したあとの、ルートの表（§4.6）のすべてのパスと門番
+// UT-AU-119: PR-6 で /welcome を足したあとの、ルートの表（§4.6）のすべてのパスと門番。
+// UT-FT-115: features.md §4.7.1 のルート（F6: / と /catches/new）も同じ表で確かめる
 describe("UT-AU-119: every path of the route table", () => {
-  type Screen = "login" | "notInvited" | "terms" | "privacy" | "welcome" | "home" | "notFound";
+  type Screen =
+    "login" | "notInvited" | "terms" | "privacy" | "welcome" | "home" | "catchNew" | "notFound";
 
   // それぞれの画面が出たことを確かめる目印
   const markers: Record<Screen, () => Promise<HTMLElement>> = {
@@ -227,7 +301,8 @@ describe("UT-AU-119: every path of the route table", () => {
     terms: () => screen.findByRole("heading", { level: 1, name: "利用規約" }),
     privacy: () => screen.findByRole("heading", { level: 1, name: "プライバシーポリシー" }),
     welcome: () => screen.findByRole("heading", { name: "はじめての設定" }),
-    home: () => screen.findByTestId("health-status"),
+    home: () => screen.findByRole("heading", { level: 1, name: "タイムライン" }),
+    catchNew: () => screen.findByRole("heading", { level: 1, name: "釣果の投稿" }),
     notFound: () => screen.findByRole("heading", { name: "ページが見つかりません" }),
   };
 
@@ -250,9 +325,16 @@ describe("UT-AU-119: every path of the route table", () => {
     ["/", "signedOut", "login", "/login"],
     ["/", "onboarding", "welcome", "/welcome"],
     ["/", "member", "home", "/"],
+    // UT-FT-115: features.md のルート（F6 の分）
+    ["/catches/new", "signedOut", "login", "/login"],
+    ["/catches/new", "onboarding", "welcome", "/welcome"],
+    ["/catches/new", "member", "catchNew", "/catches/new"],
+    ["/catches/new?spotId=x", "member", "catchNew", "/catches/new"],
     ["/does-not-exist", "signedOut", "login", "/login"],
     ["/does-not-exist", "onboarding", "welcome", "/welcome"],
     ["/does-not-exist", "member", "notFound", "/does-not-exist"],
+    ["/catches/new/extra", "onboarding", "welcome", "/welcome"],
+    ["/catches/new/extra", "member", "notFound", "/catches/new/extra"],
   ])("%s while %s shows %s at %s", async (path, state, expected, finalPath) => {
     stubApi([states[state]]);
 

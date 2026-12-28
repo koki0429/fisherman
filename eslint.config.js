@@ -39,6 +39,13 @@ const noHtmlInjection = [
     message:
       "HTML を差し込むプロパティ（innerHTML・outerHTML・dangerouslySetInnerHTML）は、オブジェクトで渡す書き方も使えません（基本設計 §7.2）。",
   },
+  {
+    // テンプレート文字列で書いたキー: { [`innerHTML`]: x }（文字の部分 quasis の 1 つ目を見る）
+    selector:
+      "ObjectExpression > Property[key.type='TemplateLiteral'][key.quasis.0.value.raw=/^(innerHTML|outerHTML|dangerouslySetInnerHTML)$/]",
+    message:
+      "HTML を差し込むプロパティ（innerHTML・outerHTML・dangerouslySetInnerHTML）は、オブジェクトで渡す書き方も使えません（基本設計 §7.2）。",
+  },
 ];
 
 // FR-043 の受入基準（画面の文言をコードに直接書かない）: 空白以外の文字を含む JSX の文字。文言は t(...) で出す。
