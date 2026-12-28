@@ -10,6 +10,7 @@ import { noStore } from "./middleware/no-store";
 import { requireOnboarded } from "./middleware/onboarding";
 import { type AppEnv, requireMember } from "./middleware/session";
 import { checkWriteOrigin } from "./middleware/write-origin";
+import { catchRoutes } from "./routes/catches";
 import { meRoutes } from "./routes/me";
 import { spotRoutes } from "./routes/spots";
 
@@ -32,6 +33,8 @@ app.use("*", requireOnboarded);
 app.use("/admin/*", requireAdmin);
 app.route("/me", meRoutes);
 app.route("/spots", spotRoutes);
+// API-020・021・023（features.md §4.6.1〜4.6.3）
+app.route("/catches", catchRoutes);
 
 // API-090
 app.get("/health", (c) => c.json<HealthResponse>({ status: "ok" }));
