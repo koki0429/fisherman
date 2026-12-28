@@ -155,7 +155,8 @@ describe("UT-FT-011: ログインなしでは、すべての API が 401", () =>
     await seedFeatureRows(MEMBER);
   });
 
-  it.each(API_INVENTORY.map((entry) => [label(entry), entry] as const))(
+  // /api/admin/* の知らないパスも、requireAdmin（403）より先に 401 で止まる
+  it.each([...API_INVENTORY, ...unknownAdminRows].map((entry) => [label(entry), entry] as const))(
     "%s は 401 unauthorized。行が変わらない",
     async (_label, entry) => {
       const before = await featureRowsSnapshot();
@@ -180,30 +181,29 @@ describe("UT-FT-011: ログインなしでは、すべての API が 401", () =>
     ["上限を超える本文", { Origin: ORIGIN, "Content-Type": "application/json" }, true],
   ] as const;
 
-  describe.each(writeRows.map((entry) => [label(entry), entry] as const))(
-    "書き込み %s",
-    (_label, entry) => {
-      it.each(variants)("%s でも 401。行が変わらない", async (_variant, headers, oversized) => {
-        const before = await featureRowsSnapshot();
+  describe.each(
+    [...writeRows, ...unknownAdminRows.filter(isWrite)].map(
+      (entry) => [label(entry), entry] as const,
+    ),
+  )("書き込み %s", (_label, entry) => {
+    it.each(variants)("%s でも 401。行が変わらない", async (_variant, headers, oversized) => {
+      const before = await featureRowsSnapshot();
 
-        const response = await app.request(
-          entry.path,
-          {
-            method: entry.method,
-            headers,
-            body: oversized
-              ? jsonOfSize(maxBodyBytes(entry.method, entry.path) + 1)
-              : bodyOf(entry),
-          },
-          env,
-        );
+      const response = await app.request(
+        entry.path,
+        {
+          method: entry.method,
+          headers,
+          body: oversized ? jsonOfSize(maxBodyBytes(entry.method, entry.path) + 1) : bodyOf(entry),
+        },
+        env,
+      );
 
-        expect(response.status).toBe(401);
-        expect(await response.json()).toEqual({ status: "error", code: "unauthorized" });
-        expect(await featureRowsSnapshot()).toEqual(before);
-      });
-    },
-  );
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ status: "error", code: "unauthorized" });
+      expect(await featureRowsSnapshot()).toEqual(before);
+    });
+  });
 });
 
 describe("UT-FT-012: 同意前は、API-010・011 以外が 403 onboarding_required", () => {
@@ -230,13 +230,16 @@ describe("UT-FT-012: 同意前は、API-010・011 以外が 403 onboarding_requi
   );
 });
 
-describe("UT-FT-013: 同意済みのメンバーの書き込みの、Origin・Content-Type・本文の大きさ", () => {
+describe("UT-FT-013: 同意済みの利用者の書き込みの、Origin・Content-Type・本文の大きさ", () => {
+  // 運営者用の行は運営者で呼ぶ。メンバーで呼ぶと、違う Origin の 403 が requireAdmin の 403 でも通ってしまい、
+  // Origin の確認が抜けても見つからない（運営者は requireAdmin を通ることを UT-FT-015 で確かめている）
   describe.each(writeRows.map((entry) => [label(entry), entry] as const))("%s", (_label, entry) => {
+    const email = entry.admin ? ADMIN : MEMBER;
     let cookie = "";
 
     beforeEach(async () => {
-      ({ cookie } = await signInOnboarded(env, MEMBER));
-      await seedFeatureRows(MEMBER);
+      ({ cookie } = await signInOnboarded(env, email));
+      await seedFeatureRows(email);
     });
 
     it("違う Origin は 403 forbidden。行が変わらない", async () => {
@@ -297,12 +300,19 @@ describe("UT-FT-014: 本書のテーブルの SQL だけが失敗するとき", 
     expect(touchesFeatureTables('select count(*) from "app_meta"')).toBe(false);
   });
 
-  if (usedRows.length === 0) {
-    // F1 の時点では、本書のテーブルを使う API はまだない（F3 から行が増え、下の it.each に切り替わる）
-    it("本書のテーブルを使う行が 0 件である", () => {
-      expect(usedRows).toHaveLength(0);
-    });
-  } else {
+  // 分岐なしで必ず確かめる。F3〜F5 で足す API はどれも本書のテーブルを使うので、
+  // 新しい行に「使わない」の印を間違えて付けると、ここで失敗する
+  it("本書のテーブルを使わない行は、既存の 4 本（API-010・011・090・091）とちょうど一致する", () => {
+    expect(unusedRows.map((entry) => entry.id).sort()).toEqual([
+      "API-010",
+      "API-011",
+      "API-090",
+      "API-091",
+    ]);
+  });
+
+  // 空の表で it.each を呼ばない（F1 は 0 件。F3 から行が増えると、このファイルを変えずに動く）
+  if (usedRows.length > 0) {
     it.each(usedRows.map((entry) => [label(entry), entry] as const))(
       "%s は 500 internal。ログは決まった文だけ",
       async (_label, entry) => {
