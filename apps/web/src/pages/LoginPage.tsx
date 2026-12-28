@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, Navigate } from "react-router";
 import { startGoogleSignIn } from "../api";
 import { useAuth } from "../auth/AuthProvider";
@@ -10,6 +10,7 @@ export function LoginPage() {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const errorId = `${useId()}-error`;
 
   useEffect(() => {
     // 既にログインしていれば / に移す
@@ -55,10 +56,21 @@ export function LoginPage() {
     <main>
       <h1>{t("appTitle")}</h1>
       <h2>{t("loginTitle")}</h2>
-      <button ref={buttonRef} type="button" disabled={pending} onClick={signIn}>
+      {/* 失敗したときだけ、文言をボタンの説明にする */}
+      <button
+        ref={buttonRef}
+        type="button"
+        disabled={pending}
+        aria-describedby={failed ? errorId : undefined}
+        onClick={signIn}
+      >
         {t("loginWithGoogle")}
       </button>
-      {failed && <p role="alert">{t("loginStartFailed")}</p>}
+      {failed && (
+        <p id={errorId} role="alert">
+          {t("loginStartFailed")}
+        </p>
+      )}
       <p>
         <Link to="/terms">{t("termsLink")}</Link> <Link to="/privacy">{t("privacyLink")}</Link>
       </p>

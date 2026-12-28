@@ -138,6 +138,10 @@ describe("RequireAuth", () => {
     expect(main).toContainElement(screen.getByRole("button", { name: "再読み込み" }));
     expect(screen.getByRole("heading", { level: 1, name: "fisherman" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "再読み込み" })).not.toHaveFocus();
+    // 文言をボタンの説明にする（§4.6）
+    expect(screen.getByRole("button", { name: "再読み込み" })).toHaveAccessibleDescription(
+      "接続できません。もう一度お試しください。",
+    );
   });
 
   it("moves the focus back to the retry button when reading fails again", async () => {
@@ -159,6 +163,9 @@ describe("RequireAuth", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("接続できません");
     expect(screen.getByRole("button", { name: "再読み込み" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "再読み込み" })).toHaveAccessibleDescription(
+      "接続できません。もう一度お試しください。",
+    );
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 });

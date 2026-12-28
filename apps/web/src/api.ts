@@ -1,4 +1,4 @@
-import type { ErrorCode, HealthResponse, MeResponse } from "../shared/api";
+import type { ErrorCode, HealthResponse, MeResponse, OnboardingRequest } from "../shared/api";
 import { GOOGLE_AUTH_ORIGIN } from "../shared/auth";
 import { assignLocation } from "./navigation";
 
@@ -78,6 +78,11 @@ function postJson(path: string, body: unknown): Promise<Response> {
 export async function fetchMe(): Promise<MeResponse> {
   const response = await request("/api/me");
   return (await response.json()) as MeResponse;
+}
+
+// API-011 POST /api/me/onboarding（詳細設計 auth.md §3.4・§4.3）。400・409 などは ApiError で投げる
+export async function submitOnboarding(body: OnboardingRequest): Promise<void> {
+  await postJson("/api/me/onboarding", body);
 }
 
 // API-001。応答の url の送り先が Google のときだけ移る（よそのサイトに移されないように。§4.6 SCR-01）

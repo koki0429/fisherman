@@ -65,6 +65,8 @@ describe("LoginPage", () => {
     );
     const button = await screen.findByRole("button", { name: "Google でログイン" });
     expect(button).toBeEnabled();
+    // 失敗する前は、ボタンに説明を付けない
+    expect(button).not.toHaveAttribute("aria-describedby");
     // データの部品（API の状態など）がない
     expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -116,11 +118,16 @@ describe("LoginPage", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("ログインを始められませんでした");
     expect(button).toBeEnabled();
     expect(button).toHaveFocus();
+    // 失敗したときは、文言をボタンの説明にする（§4.6）
+    expect(button).toHaveAccessibleDescription(
+      "ログインを始められませんでした。もう一度お試しください。",
+    );
 
-    // もう一度押すと、前のエラーを消して始め直す
+    // もう一度押すと、前のエラーを消して始め直す（ボタンの説明も外す）
     mockedStart.mockReturnValue(new Promise<void>(() => undefined));
     await user.click(button);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(button).not.toHaveAttribute("aria-describedby");
     expect(mockedStart).toHaveBeenCalledTimes(2);
   });
 
