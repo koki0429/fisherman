@@ -3,9 +3,10 @@
 | 版 | 日付 | 作成 | 承認 | 変更内容 |
 |---|---|---|---|---|
 | 0.1 | 2026-12-28 | Claude（実装担当） | 未承認 | 初版（PR-F9 `feat/FR-030-report-screens` の時点。F1〜F6・F8・F9 の UT をまとめた） |
+| 0.2 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-F9 のレビューの指摘（Minor 4 件。features.md §11 の 36）を直したあとの `pnpm test` の結果に合わせた（画面・共通 743 → 752 件、カバレッジの分母） |
 
 - 対象: 詳細設計 `docs/design/detailed/features.md` 版 0.4 の §6（UT-FT-001〜066・100〜143。§11 の 35 までの反映を含む）
-- 対象コミット: ブランチ `feat/FR-030-report-screens` の `a69cca93624bb9ad1a98b93671c9c75334f8a6df`（「feat: 通報と非表示の切り替えの画面を作る (FR-030)」。F8 の `f73ef3e` から作った。F1〜F6・F8 が入っている）。本書はその次のコミットに入る（コードは変えていない）
+- 対象コミット: ブランチ `feat/FR-030-report-screens` の `a69cca93624bb9ad1a98b93671c9c75334f8a6df`（「feat: 通報と非表示の切り替えの画面を作る (FR-030)」。F8 の `f73ef3e` から作った。F1〜F6・F8 が入っている）。版 0.1 はその次のコミット `3c1d9c9` に入った。版 0.2 の件数とカバレッジは、main（F8 のマージ `f731456`）を取り込んだ `b67e55f` に、レビューの指摘の修正（features.md §11 の 36。本書と同じコミット「fix: レビューの指摘を反映する (FR-030)」）を加えた作業ツリーで実行した結果
 - **このブランチにないもの**: F7（地図の画面。UT-FT-120〜122、E2E-FT-01〜03・07〜09。地図の部品の導入が承認待ち）と F10（規約の本文。UT-FT-150、E2E-FT-06）。§3 では「対象外（このブランチにない）」とし、件数とカバレッジにも入っていない。それぞれのブランチで足したあと、本書を改訂する
 - 実施日 / 実施者: 2026-12-28 / Claude（実装担当。ローカル）
 - 実行コマンド: リポジトリの直下で `pnpm test`（`pnpm run test:worker && pnpm run test:client`。どちらも `--coverage`）。あわせて `pnpm lint`・`pnpm format:check`・`pnpm typecheck`・`pnpm build` が成功。ファイルごとの件数は `pnpm exec vitest run --config <設定> --reporter=json` で数えた
@@ -17,13 +18,14 @@
 | 区分 | 件数（テストの数） | 合格 | 不合格 | 保留 |
 |---|---|---|---|---|
 | Worker の UT（`vitest.worker.config.ts`、24 ファイル） | 672 | 672 | 0 | 0 |
-| 画面・共通の UT（`vitest.client.config.ts`、34 ファイル） | 743 | 743 | 0 | 0 |
-| 合計（UT） | 1,415 | 1,415 | 0 | 0 |
+| 画面・共通の UT（`vitest.client.config.ts`、34 ファイル） | 752 | 752 | 0 | 0 |
+| 合計（UT） | 1,424 | 1,424 | 0 | 0 |
 | E2E（このブランチにある 3 ファイル） | ― | ― | ― | CI で確認 |
 
 - 件数はテストの数（`it.each` の行を 1 件と数える）。ログインの機能（`docs/test/ut-report-auth.md`）のテストも同じ実行に含む。
-- ファイルごとのテストの数: Worker は `api-matrix.test.ts` 120、`routes/spots.test.ts` 87、`app.test.ts` 66、`routes/catches.test.ts` 64、`auth/routes.test.ts` 55、`routes/me.test.ts` 46、`routes/admin.test.ts` 37、`middleware/body-limit.test.ts` 28、`auth/hooks.test.ts` 21、`auth/log.test.ts` 19、`routes/reports.test.ts` 19、`lib/json-body.test.ts` 16、`lib/ids.test.ts` 14、`auth/allowlist.test.ts` 13、`lib/cursor.test.ts` 13、`middleware/write-origin.test.ts` 13、`db/schema.test.ts` 12、`lib/rate-limit.test.ts` 9、`lib/spot-diff.test.ts` 7、`lib/viewer.test.ts` 4、`index.test.ts` 3、`auth/config.test.ts` 2、`middleware/admin.test.ts` 2、`scheduled.test.ts` 2。画面・共通は `src/api.test.ts` 107、`shared/validation/spot.test.ts` 92、`src/App.test.tsx` 53、`shared/validation/display-name.test.ts` 46、`shared/validation/sns-url.test.ts` 44、`shared/validation/text-field.test.ts` 44、`shared/date.test.ts` 32、`shared/validation/catch.test.ts` 28、`shared/validation/fields.test.ts` 24、`src/pages/SpotDetailPage.test.tsx` 22、`shared/validation/report.test.ts` 21、`src/pages/WelcomePage.test.tsx` 21、`src/pages/SpotEditPage.test.tsx` 19、`src/components/ReportDialog.test.tsx` 18、`src/pages/CatchNewPage.test.tsx` 18、`src/auth/AuthProvider.test.tsx` 16、`src/hooks/usePagedList.test.tsx` 15、`src/pages/TimelinePage.test.tsx` 15、`src/pages/SpotNewPage.test.tsx` 14、`src/pages/AdminReportsPage.test.tsx` 11、`shared/text.test.ts` 10、`src/auth/RequireAuth.test.tsx` 10、`src/components/Header.test.tsx` 10、`src/components/VisibilityToggle.test.tsx` 10、`src/i18n/index.test.ts` 8、`src/pages/LoginPage.test.tsx` 8、`src/components/SpotInfoView.test.tsx` 7、`src/components/CatchCard.test.tsx` 6、`shared/auth.test.ts` 3、`shared/domain.test.ts` 3、`src/i18n/labels.test.ts` 3、`src/dialogs.test.ts` 2、`src/main.test.tsx` 2、`src/navigation.test.ts` 1。
-- F9 で足したテスト: `routes/admin.test.ts` に 2 件（UT-FT-064・065 の残り）、`src/components/ReportDialog.test.tsx` 18、`VisibilityToggle.test.tsx` 10、`CatchCard.test.tsx` 6、`src/pages/AdminReportsPage.test.tsx` 11、`SpotDetailPage.test.tsx` に 3、`src/auth/RequireAuth.test.tsx` に 3、`src/App.test.tsx` に 7（ルートの表の 5 行と、`/admin/reports` の門番の 2 件）。
+- ファイルごとのテストの数: Worker は `api-matrix.test.ts` 120、`routes/spots.test.ts` 87、`app.test.ts` 66、`routes/catches.test.ts` 64、`auth/routes.test.ts` 55、`routes/me.test.ts` 46、`routes/admin.test.ts` 37、`middleware/body-limit.test.ts` 28、`auth/hooks.test.ts` 21、`auth/log.test.ts` 19、`routes/reports.test.ts` 19、`lib/json-body.test.ts` 16、`lib/ids.test.ts` 14、`auth/allowlist.test.ts` 13、`lib/cursor.test.ts` 13、`middleware/write-origin.test.ts` 13、`db/schema.test.ts` 12、`lib/rate-limit.test.ts` 9、`lib/spot-diff.test.ts` 7、`lib/viewer.test.ts` 4、`index.test.ts` 3、`auth/config.test.ts` 2、`middleware/admin.test.ts` 2、`scheduled.test.ts` 2。画面・共通は `src/api.test.ts` 107、`shared/validation/spot.test.ts` 92、`src/App.test.tsx` 53、`shared/validation/display-name.test.ts` 46、`shared/validation/sns-url.test.ts` 44、`shared/validation/text-field.test.ts` 44、`shared/date.test.ts` 32、`shared/validation/catch.test.ts` 28、`shared/validation/fields.test.ts` 24、`src/pages/SpotDetailPage.test.tsx` 23、`shared/validation/report.test.ts` 21、`src/pages/WelcomePage.test.tsx` 21、`src/components/ReportDialog.test.tsx` 21、`src/pages/SpotEditPage.test.tsx` 19、`src/pages/CatchNewPage.test.tsx` 18、`src/auth/AuthProvider.test.tsx` 16、`src/hooks/usePagedList.test.tsx` 15、`src/pages/TimelinePage.test.tsx` 15、`src/pages/SpotNewPage.test.tsx` 14、`src/components/CatchCard.test.tsx` 11、`src/pages/AdminReportsPage.test.tsx` 11、`shared/text.test.ts` 10、`src/auth/RequireAuth.test.tsx` 10、`src/components/Header.test.tsx` 10、`src/components/VisibilityToggle.test.tsx` 10、`src/i18n/index.test.ts` 8、`src/pages/LoginPage.test.tsx` 8、`src/components/SpotInfoView.test.tsx` 7、`shared/auth.test.ts` 3、`shared/domain.test.ts` 3、`src/i18n/labels.test.ts` 3、`src/dialogs.test.ts` 2、`src/main.test.tsx` 2、`src/navigation.test.ts` 1。
+- F9 で足したテスト: `routes/admin.test.ts` に 2 件（UT-FT-064・065 の残り）、`src/components/ReportDialog.test.tsx` 21、`VisibilityToggle.test.tsx` 10、`CatchCard.test.tsx` 11、`src/pages/AdminReportsPage.test.tsx` 11、`SpotDetailPage.test.tsx` に 4、`src/auth/RequireAuth.test.tsx` に 3、`src/App.test.tsx` に 7（ルートの表の 5 行と、`/admin/reports` の門番の 2 件）。
+- うちレビューの指摘（features.md §11 の 36）で足したテスト 9 件: `ReportDialog.test.tsx` に 3（送っている間に Esc で閉じず失敗の文言が出る、「通報」の説明が釣果・釣り場で違う 2 行）、`CatchCard.test.tsx` に 5（釣果の「通報」の説明、非表示・釣り場が非表示・両方では「通報」を出さない 3 行、切り替えで「通報」が消えて戻る）、`SpotDetailPage.test.tsx` に 1（釣り場を非表示にすると釣り場と釣果の「通報」が消え、戻すと出る。2 つの「通報」の説明）。既存の 3 件（送っている間は押せない、メンバーの釣り場の「通報」、非表示の釣り場は「表示に戻す」から）にも確かめを足した。
 
 ## 2. カバレッジ（UT のみ）
 
@@ -31,12 +33,12 @@ istanbul 方式。「All files」の行（`coverage/*/coverage-summary.json` の
 
 | 指標 | Worker | 画面・共通 | 基準 |
 |---|---|---|---|
-| 行 | 100%（442/442） | 100%（1004/1004） | 100% |
-| 分岐 | 100%（211/211） | 100%（673/673） | 100% |
+| 行 | 100%（442/442） | 100%（1007/1007） | 100% |
+| 分岐 | 100%（211/211） | 100%（679/679） | 100% |
 | 関数 | 100%（120/120） | 100%（254/254） | 100% |
-| 文 | 100%（455/455） | 100%（1033/1033） | 100% |
+| 文 | 100%（455/455） | 100%（1036/1036） | 100% |
 
-- 対象外にしたのは、基本設計 §8 で承認された種類（CX-1〜5。features.md §7）だけ。CX-6（`src/map/MapCanvas.tsx`）は F7 で足すので、このブランチの設定にはまだない。`istanbul ignore` は使っていない。F9 で除外の設定は足していない。
+- 対象外にしたのは、基本設計 §8 で承認された種類（CX-1〜5。features.md §7）だけ。CX-6（`src/map/MapCanvas.tsx`）は F7 で足すので、このブランチの設定にはまだない。`istanbul ignore` は使っていない。F9（レビューの指摘の修正を含む）で除外の設定は足していない。
 - 未達: なし（`docs/test/coverage-exceptions.md` の CE の起票なし）。
 
 ## 3. テストケース一覧

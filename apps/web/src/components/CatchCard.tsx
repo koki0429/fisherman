@@ -22,7 +22,7 @@ const bodyStyle = { whiteSpace: "pre-wrap" } as const;
 
 // 釣果 1 件の表示（詳細設計 features.md §2.1 #35・§4.7.2。SCR-04 と SCR-07 で使う）。
 // 自分の投稿には「削除」を出す（§3.4）。削除して一覧から消えたとき、フォーカスは一覧の側（onRemoved を
-// 受けた画面）が移す（ボタンがカードごと消えるため）。他人の投稿には「通報」（SCR-10。F9）。
+// 受けた画面）が移す（ボタンがカードごと消えるため）。他人の投稿には「通報」（SCR-10。F9。非表示・釣り場が非表示なら出さない）。
 // 運営者には「非表示にする／表示に戻す」（釣果そのものの hidden で切り替える）と、「非表示」「釣り場が非表示」の印（F9）
 export function CatchCard({ item, onRemoved }: CatchCardProps) {
   const { handleApiError } = useAuth();
@@ -116,7 +116,10 @@ export function CatchCard({ item, onRemoved }: CatchCardProps) {
           {t(error)}
         </p>
       )}
-      {!item.isMine && <ReportDialog targetType="catch" targetId={item.id} />}
+      {/* 運営者が見ている非表示の釣果・釣り場が非表示の釣果は、通報できない（API-050 が 400。§4.7.2） */}
+      {!item.isMine && !hidden && !item.spotHidden && (
+        <ReportDialog targetType="catch" targetId={item.id} />
+      )}
       <VisibilityToggle
         targetType="catch"
         targetId={item.id}

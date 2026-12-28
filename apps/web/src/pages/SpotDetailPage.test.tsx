@@ -559,6 +559,9 @@ describe("UT-FT-141: SpotDetailPage の通報と非表示の切り替え（F9）
     await screen.findByRole("heading", { level: 1, name: "Moalboal の桟橋" });
 
     expect(screen.queryByRole("button", { name: "非表示にする" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "通報" })).toHaveAccessibleDescription(
+      "この釣り場を通報します。",
+    );
     await user.click(screen.getByRole("button", { name: "通報" }));
     const dialog = screen.getByRole("dialog", { name: "通報する" });
     await user.click(within(dialog).getByRole("radio", { name: "料金の誤り" }));
@@ -610,11 +613,45 @@ describe("UT-FT-141: SpotDetailPage の通報と非表示の切り替え（F9）
     expect(within(card).queryByText("釣り場が非表示")).not.toBeInTheDocument();
   });
 
-  it("運営者: 非表示の釣り場は「表示に戻す」から", async () => {
+  it("運営者: 非表示の釣り場は「表示に戻す」から。釣り場の「通報」は出さない（API-050 が 400 のため）", async () => {
     mockedFetchSpot.mockResolvedValue({ status: "ok", spot: spot({ hidden: true }) });
     renderAs(true);
 
     expect(await screen.findByRole("button", { name: "表示に戻す" })).toBeInTheDocument();
     expect(screen.getByText("非表示")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "通報" })).not.toBeInTheDocument();
+  });
+
+  it("運営者: 釣り場を非表示にすると、釣り場と、この釣り場の釣果の「通報」が消える。表示に戻すとまた出る", async () => {
+    const user = userEvent.setup();
+    mockedSetSpot.mockResolvedValue();
+    mockedFetchCatches.mockResolvedValue({
+      status: "ok",
+      catches: [catchItem(1)],
+      nextCursor: null,
+    });
+    renderAs(true);
+    const section = await screen.findByRole("region", { name: "この釣り場の釣果" });
+    const card = await within(section).findByRole("article");
+    const reports = screen.getAllByRole("button", { name: "通報" });
+    expect(reports).toHaveLength(2);
+    // 釣り場の「通報」と釣果の「通報」は、説明で読み分けられる
+    expect(reports[0]).toHaveAccessibleDescription("この釣り場を通報します。");
+    expect(within(card).getByRole("button", { name: "通報" })).toHaveAccessibleDescription(
+      "この釣果を通報します。",
+    );
+
+    const [spotHide] = screen.getAllByRole("button", { name: "非表示にする" });
+    if (spotHide === undefined) {
+      throw new Error("非表示にする is missing");
+    }
+    await user.click(spotHide);
+
+    expect(await screen.findByRole("button", { name: "表示に戻す" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "通報" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "表示に戻す" }));
+
+    expect(await screen.findAllByRole("button", { name: "通報" })).toHaveLength(2);
   });
 });

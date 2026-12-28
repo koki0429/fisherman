@@ -178,7 +178,7 @@ describe("UT-FT-140: ReportDialog", () => {
     expect(within(again).getByRole("radio", { name: "その他" })).not.toBeChecked();
   });
 
-  it("送っている間は「通報する」「キャンセル」を押せない", async () => {
+  it("送っている間は「通報する」「キャンセル」「通報」を押せず、Esc でも閉じない", async () => {
     const user = userEvent.setup();
     const pending = deferred();
     mockedCreateReport.mockReturnValue(pending.promise);
@@ -190,11 +190,59 @@ describe("UT-FT-140: ReportDialog", () => {
 
     expect(within(dialog).getByRole("button", { name: "通報する" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "キャンセル" })).toBeDisabled();
+    expect(opener()).toBeDisabled();
+    // 押せないボタンを押しても、Esc を押しても閉じない
+    await user.click(opener());
+    await user.click(within(dialog).getByRole("textbox", { name: "メモ（任意）" }));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "通報する" })).toBe(dialog);
+    expect(opener()).toHaveAttribute("aria-expanded", "true");
     await act(async () => {
       pending.resolve();
       await pending.promise;
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("送っている間に Esc を押しても閉じず、失敗の文言が囲みに出る。終わったら「通報」と Esc で閉じられる", async () => {
+    const user = userEvent.setup();
+    let reject!: (error: unknown) => void;
+    mockedCreateReport.mockReturnValue(
+      new Promise<void>((_resolve, rej) => {
+        reject = rej;
+      }),
+    );
+    renderDialog();
+    const dialog = await openDialog(user);
+    await user.click(within(dialog).getByRole("radio", { name: "危険" }));
+    await user.click(within(dialog).getByRole("button", { name: "通報する" }));
+    await user.click(within(dialog).getByRole("textbox", { name: "メモ（任意）" }));
+    await user.keyboard("{Escape}");
+
+    await act(async () => {
+      reject(new ApiError(400, "invalid_input"));
+      await Promise.resolve();
+    });
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "通報できませんでした（対象が見つかりません）。",
+    );
+    expect(opener()).toBeEnabled();
+    await user.click(within(dialog).getByRole("textbox", { name: "メモ（任意）" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(opener()).toHaveFocus();
+  });
+
+  it.each([
+    ["catch", "この釣果を通報します。"],
+    ["spot", "この釣り場を通報します。"],
+  ] as const)("「通報」のボタンに、何を通報するかの説明が付く（%s）", (targetType, description) => {
+    renderDialog(targetType);
+
+    expect(opener()).toHaveAccessibleDescription(description);
+    // 説明は読み上げのためだけ（画面には出さない）
+    expect(screen.getByText(description)).not.toBeVisible();
   });
 
   it("400 → 「通報できませんでした（対象が見つかりません）。」。囲みは開いたまま、もう一度押せる", async () => {

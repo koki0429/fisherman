@@ -82,6 +82,47 @@ describe("UT-FT-141: CatchCard の通報と非表示の切り替え", () => {
     expect(within(card).queryByText("釣り場が非表示")).not.toBeInTheDocument();
   });
 
+  it("「通報」には、釣果を通報することの説明が付く（釣り場の「通報」と読み分ける）", async () => {
+    const card = await renderCard(memberMe, catchItem());
+
+    expect(within(card).getByRole("button", { name: "通報" })).toHaveAccessibleDescription(
+      "この釣果を通報します。",
+    );
+  });
+
+  it.each([
+    ["hidden: true", { hidden: true }],
+    ["spotHidden: true", { spotHidden: true }],
+    ["両方", { hidden: true, spotHidden: true }],
+  ])(
+    "運営者: 非表示の釣果（%s）には「通報」を出さない（API-050 が 400 のため）",
+    async (_label, overrides) => {
+      const card = await renderCard(adminMe, catchItem(overrides));
+
+      expect(
+        within(card).getByRole("button", { name: /^(非表示にする|表示に戻す)$/ }),
+      ).toBeInTheDocument();
+      expect(within(card).queryByRole("button", { name: "通報" })).not.toBeInTheDocument();
+    },
+  );
+
+  it("運営者: 表示中の他人の釣果には「通報」を出し、非表示にしたら消え、表示に戻したらまた出す", async () => {
+    const user = userEvent.setup();
+    mockedSetCatch.mockResolvedValue();
+    const card = await renderCard(adminMe, catchItem());
+    expect(within(card).getByRole("button", { name: "通報" })).toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: "非表示にする" }));
+
+    expect(await within(card).findByRole("button", { name: "表示に戻す" })).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "通報" })).not.toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: "表示に戻す" }));
+
+    expect(await within(card).findByRole("button", { name: "非表示にする" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "通報" })).toBeInTheDocument();
+  });
+
   it("メンバー: 自分の投稿には「通報」を出さない（「削除」だけ）", async () => {
     const card = await renderCard(memberMe, catchItem({ isMine: true }));
 

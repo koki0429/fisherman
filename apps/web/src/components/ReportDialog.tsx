@@ -29,6 +29,12 @@ const memoErrorKeys: Record<CreateReportError, MessageKey> = {
   too_many_bytes: "fieldTooManyBytes",
 };
 
+// 「通報」のボタンの説明（何を通報するか。SCR-04・SCR-07 で釣り場と釣果の「通報」が同じ名前で並ぶため）
+const targetHelpKeys: Record<ReportTargetType, MessageKey> = {
+  spot: "reportSpotHelp",
+  catch: "reportCatchHelp",
+};
+
 type FieldErrors = Partial<Record<CreateReportField, CreateReportError>>;
 
 // フォーカスを移す先（開いたとき・だめな項目・閉じたときの「通報」のボタン）。毎回新しいオブジェクトにして、
@@ -38,6 +44,8 @@ type FocusTarget = { to: "reason" | "memo" | "opener" } | null;
 // SCR-10 通報（詳細設計 features.md §2.1 #53・§3.5・§4.2.5・§4.7.2。FR-030）。
 // 「通報」のボタンと、そのすぐ下に開く囲み（role="dialog"）。理由（6 つから 1 つ、必須）とメモ（任意）を送る（API-050）。
 // 開いたら最初の理由にフォーカス、キャンセル・Esc・送れたら閉じて「通報」のボタンにフォーカスを戻す。
+// 送っている間は「通報」のボタン・キャンセルを押せず、Esc でも閉じない（失敗の文言を見せるため）。
+// 「通報」のボタンには、何を通報するかの説明（aria-describedby）を付ける。
 // 送れたら「通報しました。」を role="status" で出す（枠は最初に開いたときに置き、文言をあとから入れる）
 export function ReportDialog({ targetType, targetId }: ReportDialogProps) {
   const { handleApiError } = useAuth();
@@ -82,7 +90,10 @@ export function ReportDialog({ targetType, targetId }: ReportDialogProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.stopPropagation();
-      close();
+      // 送っている間は閉じない（閉じると失敗の文言が見えないまま消える）
+      if (!pending) {
+        close();
+      }
     }
   };
 
@@ -132,12 +143,23 @@ export function ReportDialog({ targetType, targetId }: ReportDialogProps) {
   const memoHelpId = `${id}-memo-help`;
   const memoErrorId = `${id}-memo-error`;
   const submitErrorId = `${id}-submit-error`;
+  const openerHelpId = `${id}-opener-help`;
 
   return (
     <div>
-      <button type="button" ref={openerRef} aria-expanded={open} onClick={open ? close : show}>
+      <button
+        type="button"
+        ref={openerRef}
+        aria-expanded={open}
+        aria-describedby={openerHelpId}
+        disabled={pending}
+        onClick={open ? close : show}
+      >
         {t("reportButton")}
       </button>
+      <span id={openerHelpId} hidden>
+        {t(targetHelpKeys[targetType])}
+      </span>
       {open && (
         <div role="dialog" aria-labelledby={titleId} onKeyDown={onKeyDown}>
           <h2 id={titleId}>{t("reportTitle")}</h2>

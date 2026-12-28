@@ -165,6 +165,10 @@ export const ja = {
   catchPostedAt: "投稿",
   // 通報（F9 で使う）
   reportButton: "通報",
+  // 「通報」のボタンの説明（aria-describedby。釣り場と釣果の「通報」が並ぶ画面で、何を通報するかを読み上げる。
+  // F9 のレビューで足した。§11 の 36）
+  reportSpotHelp: "この釣り場を通報します。",
+  reportCatchHelp: "この釣果を通報します。",
   reportTitle: "通報する",
   reportReasonLabel: "理由",
   reasonIllegal: "違法の疑い",

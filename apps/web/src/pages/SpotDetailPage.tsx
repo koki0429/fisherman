@@ -211,8 +211,9 @@ function SpotDetail({ id }: { id: string }) {
     <>
       <h1 style={changeStyle}>{spot.name}</h1>
       {spot.hidden && <p>{t("hiddenBadge")}</p>}
-      {/* 通報（SCR-10）と、運営者の非表示の切り替え（F9） */}
-      <ReportDialog targetType="spot" targetId={spot.id} />
+      {/* 通報（SCR-10）と、運営者の非表示の切り替え（F9）。非表示の釣り場（運営者だけが見る）は通報できない
+          （API-050 が 400。§4.7.2） */}
+      {!spot.hidden && <ReportDialog targetType="spot" targetId={spot.id} />}
       <VisibilityToggle
         targetType="spot"
         targetId={spot.id}
