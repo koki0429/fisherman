@@ -1,33 +1,19 @@
-import { en, ja, type MessageKey, type Messages } from "./messages";
+import { ja, type MessageKey, type Messages } from "./messages";
 
-export const locales = ["en", "ja"] as const;
+// 画面は日本語だけ（Q-019）。言語の切り替えはない。言語を足せるように、辞書の作りは残す（FR-043）。
+export const locales = ["ja"] as const;
 export type Locale = (typeof locales)[number];
-export const defaultLocale: Locale = "en";
+export const defaultLocale: Locale = "ja";
 
-const dictionaries: Record<Locale, Messages> = { en, ja };
-
-export const localeNames: Record<Locale, string> = {
-  en: "English",
-  ja: "日本語",
-};
-
-export function isLocale(value: string): value is Locale {
-  return (locales as readonly string[]).includes(value);
-}
-
-// ブラウザの言語設定（例: ["ja-JP", "en-US"]）から、対応している最初の言語を選ぶ。
-export function detectLocale(languages: readonly string[]): Locale {
-  for (const language of languages) {
-    const base = language.toLowerCase().replace(/-.*$/, "");
-    if (isLocale(base)) {
-      return base;
-    }
-  }
-  return defaultLocale;
-}
+const dictionaries: Record<Locale, Messages> = { ja };
 
 export function translate(locale: Locale, key: MessageKey): string {
   return dictionaries[locale][key];
+}
+
+// 画面の言語（defaultLocale）の文言を返す。
+export function t(key: MessageKey): string {
+  return translate(defaultLocale, key);
 }
 
 export type { MessageKey };

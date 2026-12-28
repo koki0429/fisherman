@@ -5,7 +5,6 @@ vi.mock("./api", () => ({ fetchHealth: vi.fn().mockResolvedValue({ status: "ok" 
 
 beforeEach(() => {
   vi.resetModules();
-  vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
 });
 
 afterEach(() => {
@@ -19,7 +18,7 @@ describe("main entry", () => {
     await import("./main");
 
     await waitFor(() => {
-      expect(screen.getByTestId("health-status")).toHaveTextContent("OK");
+      expect(screen.getByTestId("health-status")).toHaveTextContent("正常");
     });
     expect(document.getElementById("root")).toContainElement(screen.getByRole("heading"));
   });
