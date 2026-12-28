@@ -5,7 +5,7 @@ import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "r
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 
-// UT-AU-111・118・124・126（PR-5 の時点のルート）。詳細設計 auth.md §4.6・§6.2
+// UT-AU-111・118・119・124・126（ルートの表）。詳細設計 auth.md §4.6・§6.2
 
 const memberMe = { status: "ok", displayName: "太郎", onboarded: true, isAdmin: false };
 const onboardingMe = { status: "ok", displayName: null, onboarded: false, isAdmin: false };
@@ -146,15 +146,17 @@ describe("App routes", () => {
     expect(pathOf()).toBe("/");
   });
 
-  it("moves / to /welcome before onboarding (the page itself comes in PR-6)", async () => {
+  it("moves / to SCR-03 at /welcome before onboarding, under the header", async () => {
     stubApi([() => Response.json(onboardingMe)]);
 
     renderApp(["/"]);
 
-    expect(
-      await screen.findByRole("heading", { name: "ページが見つかりません" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "はじめての設定" })).toBeInTheDocument();
     expect(pathOf()).toBe("/welcome");
+    expect(screen.getByRole("button", { name: "ログアウト" })).toBeInTheDocument();
+    expect(screen.getByRole("main")).toContainElement(
+      screen.getByRole("heading", { name: "はじめての設定" }),
+    );
     expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
   });
 
@@ -203,5 +205,52 @@ describe("App routes", () => {
     expect(pathOf()).toBe("/login");
     expect(screen.queryByTestId("health-status")).not.toBeInTheDocument();
     expect(screen.queryByText(/近くの釣りスポット/)).not.toBeInTheDocument();
+  });
+});
+
+// UT-AU-119: PR-6 で /welcome を足したあとの、ルートの表（§4.6）のすべてのパスと門番
+describe("UT-AU-119: every path of the route table", () => {
+  type Screen = "login" | "notInvited" | "terms" | "privacy" | "welcome" | "home" | "notFound";
+
+  // それぞれの画面が出たことを確かめる目印
+  const markers: Record<Screen, () => Promise<HTMLElement>> = {
+    login: () => screen.findByRole("button", { name: "Google でログイン" }),
+    notInvited: () => screen.findByRole("heading", { name: "招待されていません" }),
+    terms: () => screen.findByRole("heading", { level: 1, name: "利用規約" }),
+    privacy: () => screen.findByRole("heading", { level: 1, name: "プライバシーポリシー" }),
+    welcome: () => screen.findByRole("heading", { name: "はじめての設定" }),
+    home: () => screen.findByTestId("health-status"),
+    notFound: () => screen.findByRole("heading", { name: "ページが見つかりません" }),
+  };
+
+  const states = {
+    signedOut: unauthorized,
+    onboarding: () => Response.json(onboardingMe),
+    member: () => Response.json(memberMe),
+  };
+
+  it.each<[string, keyof typeof states, Screen, string]>([
+    ["/login", "signedOut", "login", "/login"],
+    ["/login", "onboarding", "welcome", "/welcome"],
+    ["/login", "member", "home", "/"],
+    ["/not-invited", "signedOut", "notInvited", "/not-invited"],
+    ["/terms", "signedOut", "terms", "/terms"],
+    ["/privacy", "signedOut", "privacy", "/privacy"],
+    ["/welcome", "signedOut", "login", "/login"],
+    ["/welcome", "onboarding", "welcome", "/welcome"],
+    ["/welcome", "member", "home", "/"],
+    ["/", "signedOut", "login", "/login"],
+    ["/", "onboarding", "welcome", "/welcome"],
+    ["/", "member", "home", "/"],
+    ["/does-not-exist", "signedOut", "login", "/login"],
+    ["/does-not-exist", "onboarding", "notFound", "/does-not-exist"],
+    ["/does-not-exist", "member", "notFound", "/does-not-exist"],
+  ])("%s while %s shows %s at %s", async (path, state, expected, finalPath) => {
+    stubApi([states[state]]);
+
+    renderApp([path]);
+
+    expect(await markers[expected]()).toBeInTheDocument();
+    expect(pathOf()).toBe(finalPath);
   });
 });

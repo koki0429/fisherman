@@ -5,6 +5,7 @@ import {
   fetchMe,
   signOut,
   startGoogleSignIn,
+  submitOnboarding,
   type ApiErrorCode,
 } from "./api";
 import { assignLocation } from "./navigation";
@@ -119,6 +120,34 @@ describe("fetchMe", () => {
     stubFetch(failure);
 
     await expect(fetchMe()).rejects.toBe(failure);
+  });
+});
+
+describe("submitOnboarding", () => {
+  // UT-AU-105
+  it("posts {acceptTerms, displayName} as JSON to /api/me/onboarding", async () => {
+    const fetchFn = stubFetch(jsonResponse({ status: "ok" }));
+
+    await expect(
+      submitOnboarding({ acceptTerms: true, displayName: "太郎" }),
+    ).resolves.toBeUndefined();
+    expect(sentRequest(fetchFn)).toEqual({
+      path: "/api/me/onboarding",
+      method: "POST",
+      contentType: "application/json",
+      body: JSON.stringify({ acceptTerms: true, displayName: "太郎" }),
+    });
+  });
+
+  it.each([
+    [jsonResponse({ status: "error", code: "invalid_input" }, 400), 400, "invalid_input"],
+    [jsonResponse({ status: "error", code: "conflict" }, 409), 409, "conflict"],
+  ])("throws ApiError for an error response (%#)", async (response, status, code) => {
+    stubFetch(response);
+
+    await expect(submitOnboarding({ acceptTerms: true, displayName: "太郎" })).rejects.toEqual(
+      new ApiError(status, code as ApiErrorCode),
+    );
   });
 });
 

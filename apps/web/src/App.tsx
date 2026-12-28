@@ -7,6 +7,7 @@ import { HomePage } from "./pages/HomePage";
 import { PrivacyPage, TermsPage } from "./pages/LegalPages";
 import { LoginPage } from "./pages/LoginPage";
 import { NotInvitedPage } from "./pages/NotInvitedPage";
+import { WelcomePage } from "./pages/WelcomePage";
 
 // 知らないパスで出す文言（詳細設計 auth.md §4.6・§4.7）。画面の ID はない
 function NotFound() {
@@ -44,7 +45,9 @@ export function App() {
               </RequireOnboarding>
             }
           />
-          {/* RequireOnboarding は付けない（/welcome のルートは PR-6 で足すため。§4.6） */}
+          {/* SCR-03。同意前の人が来る画面なので RequireOnboarding は付けない（同意済みなら / に移す） */}
+          <Route path="/welcome" element={<WelcomePage />} />
+          {/* 知らないパスは RequireAuth だけ（§4.6 のルートの表） */}
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

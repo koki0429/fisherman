@@ -75,6 +75,8 @@ describe("UT-AU-121: 使えない文字（UT-AU-055 と同じ値の表）", () =
     ["ZWJ を含む絵文字の家族", FAMILY, FAMILY],
     ["対になったサロゲート（絵文字 1 文字）", "\u{1F3A3}", "\u{1F3A3}"],
     ["幅のない文字を含むが、見える文字もある", "太\u200B郎", "太\u200B郎"],
+    ["異体字セレクター付きの絵文字（❤️ U+2764 U+FE0F）", "\u2764\uFE0F", "\u2764\uFE0F"],
+    ["異体字セレクター付きの漢字（葛 + U+E0100）", "葛\u{E0100}", "葛\u{E0100}"],
   ])("%s は使える", (_label, input, value) => {
     expect(validateDisplayName(input)).toEqual(ok(value));
   });
@@ -88,6 +90,12 @@ describe("UT-AU-121: 使えない文字（UT-AU-055 と同じ値の表）", () =
     ["ハングルの埋め字だけ", "\u3164"],
   ])("見た目が空（%s）は required", (_label, input) => {
     expect(validateDisplayName(input)).toEqual(ng("required"));
+  });
+
+  // 向きを変える記号は幅のない文字（Default_Ignorable_Code_Point）でもあるので、それだけの名前は
+  // 見た目が空の判定が先に当たる（auth.md §4.3 の注）
+  it("向きを変える記号だけ（U+202E だけ）は、見た目が空の判定が先に当たって required", () => {
+    expect(validateDisplayName("\u202E")).toEqual(ng("required"));
   });
 
   it("使えない文字があり 21 文字を超えていても、invalid_char が先", () => {

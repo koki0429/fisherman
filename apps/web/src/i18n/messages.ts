@@ -17,6 +17,20 @@ export const ja = {
   notInvitedBody:
     "招待されたメールアドレスの Google アカウントでログインしてください。うまくいかないときは、時間をおいてもう一度お試しください。",
   backToLogin: "ログイン画面に戻る",
+  // SCR-03 はじめての設定（詳細設計 auth.md §4.6・§4.7）
+  welcomeTitle: "はじめての設定",
+  welcomeLead:
+    "はじめに、利用規約とプライバシーポリシーをお読みのうえ同意し、投稿に表示する名前を決めてください。",
+  agreeTerms: "利用規約とプライバシーポリシーに同意します",
+  displayNameLabel: "表示名",
+  displayNameHelp: "1〜20 文字。投稿に表示されます。Google の名前は使いません",
+  displayNameRequired: "表示名を入力してください。",
+  displayNameInvalidChar: "改行や、文字の向きを変える記号などは使えません",
+  displayNameTooLong: "表示名は 20 文字までです。",
+  displayNameTooManyBytes: "表示名が長すぎます。絵文字などは 1 文字でも長く数えることがあります。",
+  welcomeSubmit: "はじめる",
+  errorInvalidInput: "入力の内容を確かめて、もう一度お試しください。",
+  errorUnknown: "うまくいきませんでした。時間をおいてもう一度お試しください。",
   logout: "ログアウト",
   logoutFailed: "ログアウトできませんでした。もう一度お試しください。",
   loading: "読み込み中…",
