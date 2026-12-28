@@ -199,3 +199,38 @@ export function failingDb(
     },
   });
 }
+
+// ログインして、同意した状態にする（表示名と同意の日時を D1 に直接入れる。API-011 自体の UT は me.test.ts）
+export async function signInOnboarded(testEnv: Env, email: string, displayName = "テスト") {
+  const result = await signIn(testEnv, email);
+  await env.DB.prepare("UPDATE user SET display_name = ?, terms_accepted_at = ? WHERE email = ?")
+    .bind(displayName, Date.now(), email)
+    .run();
+  return result;
+}
+
+// Cookie を付けて API を呼ぶ（書き込みは正しい Origin・Content-Type を既定にする）
+export function apiRequest(
+  testEnv: Env,
+  path: string,
+  options: {
+    method?: string;
+    cookie?: string;
+    headers?: Record<string, string>;
+    body?: string;
+  } = {},
+) {
+  const method = options.method ?? "GET";
+  const headers: Record<string, string> =
+    method === "GET" || method === "HEAD"
+      ? {}
+      : { Origin: originOf(testEnv), "Content-Type": "application/json" };
+  if (options.cookie !== undefined) {
+    headers.Cookie = options.cookie;
+  }
+  const init: RequestInit = { method, headers: { ...headers, ...options.headers } };
+  if (options.body !== undefined) {
+    init.body = options.body;
+  }
+  return app.request(path, init, testEnv);
+}

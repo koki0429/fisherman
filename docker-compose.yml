@@ -13,12 +13,13 @@ services:
       - /app/apps/web/node_modules
       # ローカル D1 などの状態を名前付きボリュームに保存し、再起動後も残す
       - wrangler-state:/app/apps/web/.wrangler/state
+    # 起動の確認は画面の / の 200 で行う（/api/health はログインが必要。詳細設計 auth.md §2.1 #38）
     healthcheck:
       test:
         - CMD
         - node
         - -e
-        - "fetch('http://localhost:5173/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+        - "fetch('http://localhost:5173/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
       interval: 10s
       timeout: 5s
       retries: 6

@@ -17,7 +17,8 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     command: `pnpm run db:migrate:local && pnpm exec vite dev --port ${port} --strictPort`,
-    url: `${baseURL}/api/health`,
+    // /api/health はログインが必要（401）になったので、画面の / の 200 で起動を待つ（詳細設計 auth.md §2.1 #38）
+    url: `${baseURL}/`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
   },
