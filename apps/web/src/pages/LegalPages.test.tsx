@@ -138,6 +138,18 @@ describe("UT-FT-150: プライバシーポリシーの NFR-005 の項目", () =>
     ).toBeInTheDocument();
   });
 
+  it("利用規約に同意した日時（user.terms_accepted_at）を、1 の取得する情報・3 の目的・7 の削除するものに書く（J-2 の回答）", () => {
+    renderAt("/privacy");
+
+    const sectionText = (name: string) =>
+      screen.getByRole("heading", { level: 2, name }).closest("section")?.textContent;
+    expect(sectionText("1. 取得する情報")).toContain("表示名、利用規約に同意した日時、投稿の内容");
+    expect(sectionText("3. 使う目的")).toContain("利用規約に同意したことの確認");
+    expect(sectionText("7. 保存する期間と削除")).toContain(
+      "表示名・利用規約に同意した日時・釣果の投稿・ログインの情報を削除します",
+    );
+  });
+
   it("退会後に名前なしで残るものと、Cloudflare の要求の記録（7 日間）がある", () => {
     renderAt("/privacy");
 
