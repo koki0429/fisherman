@@ -477,18 +477,27 @@ describe("UT-AU-045・046: ログアウト（API-003）", () => {
     expect(await rowCounts()).toEqual({ user: 1, account: 1, session: 1 });
   });
 
-  // Better Auth 1.7.32 は、期限切れでも Cookie のトークンの session の行を消す（本人の期限切れの行だけ）。
-  // 詳細設計 §6.1 の「行は変わらない」と違うため、PM に報告する（user・account は変わらない）
-  it("UT-AU-046: 期限切れのセッションで呼ぶと 200（500 にならない）。user・account は変わらない", async () => {
+  // Better Auth 1.7.32 は、期限切れでも Cookie のトークンの session の行を消す（その行だけ）。
+  // 詳細設計 §6.1 の UT-AU-046 はこの動きに合わせて直した（2026-12-28 PM 判断）
+  it("UT-AU-046: 期限切れのセッションで呼ぶと 200（500 にならない）。その Cookie の session の行だけが消え、user・account・ほかの session は変わらない", async () => {
     const { cookie } = await signIn(env, MEMBER);
-    await env.DB.prepare("UPDATE session SET expires_at = ?")
-      .bind(Date.now() - MINUTE_MS)
+    const [expired] = await rows<SessionRow>("session");
+    await signIn(env, MEMBER, { tokenSuffix: "2" });
+    await env.DB.prepare("UPDATE session SET expires_at = ? WHERE id = ?")
+      .bind(Date.now() - MINUTE_MS, expired?.id)
       .run();
+    const other = (await rows<SessionRow>("session")).find((session) => session.id !== expired?.id);
+    const [userBefore] = await rows<UserRow>("user");
+    const [accountBefore] = await rows<AccountRow>("account");
 
     const response = await signOut({ ...JSON_HEADERS, Cookie: cookie });
 
     expect(response.status).toBe(200);
-    expect(await rowCounts()).toEqual({ user: 1, account: 1, session: 0 });
+    expect(await rowCounts()).toEqual({ user: 1, account: 1, session: 1 });
+    expect(other).toBeDefined();
+    expect(await rows<SessionRow>("session")).toEqual([other]);
+    expect(await rows<UserRow>("user")).toEqual([userBefore]);
+    expect(await rows<AccountRow>("account")).toEqual([accountBefore]);
   });
 });
 

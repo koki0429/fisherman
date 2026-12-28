@@ -9,7 +9,7 @@
 | 0.5 | 2026-12-27 | Claude（設計担当） | 未承認 | レビュー（2026-12-27、4 回目）の指摘 5 件（Major 1・Minor 4）を反映（§11 の 29〜33）。CI の E2E の前に `.dev.vars.example` を `.dev.vars` に写す手順（§2.1 #34・#38・#39）、予期しない例外を 500 `internal` にする `app.onError`（#15・§3.3・§5）と UT-AU-059（PR-4）、知らないパスの文言 `notFound`（§4.6・§4.7）を追加。UT-AU-118 の履歴の積み方と、UT の `BETTER_AUTH_URL` を https のダミーで上書きすること（#35）を決めた |
 | 0.6 | 2026-12-27 | Claude（PM） | 未承認 | レビュー（2026-12-27、5 回目・6 回目）の指摘 6 件（Major 1・Minor 5）を反映（§11 の 34〜39）。6 回目で通過基準（Critical・Major 0 件）を満たした。UT-AU-059 の期待値を B-19 に合わせ、dev の手順にも `.dev.vars` の写しを足し、秘密の値の長さを C-02 に足した |
 | 0.7 | 2026-12-28 | Claude（PM） | 未承認 | PR-2 のレビューの指摘 4 件（Major 1・Minor 3）を反映 |
-| 0.8 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-3 で、入れた better-auth 1.7.32 の型定義と中身で C-02 を照合した結果を §10.1.1 に足した（書き方の違い・書き足し 4 点と、PM の判断が要る 2 点） |
+| 0.8 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-3 で、入れた better-auth 1.7.32 の型定義と中身で C-02 を照合した結果を §10.1.1 に足した（書き方の違い・書き足し 4 点と、PM の判断が要る 2 点）。PR-3 のレビューの指摘 7 件（Major 1・Minor 6。PR-2 の残り 2 件を含む）を反映（§11 の 44〜50）: UT-AU-046 を 1.7.32 の動きに合わせ、B-04・B-05・B-07・B-15・§2.6 に照合の結果を反映し、P-4 を PR-4 のあとに回し、デプロイの前の `REPLACE_WITH_` の確認と、本文の大きさの上限を PR-4 で足すことを §9 に書き、B-19 の注と UT-AU-049 を直した |
 
 - 対応要件: FR-001（Google ログイン）、FR-002（許可アドレスの制限）、FR-003（許可アドレスの管理。毎回のリクエストでの判定だけ）、FR-004（初回の同意と表示名）、FR-005（ログアウト）、NFR-002（認証の順番・Cookie・入力の検証）、NFR-005（保存しない個人情報）、HNS-043 (5)(6)
 - 対応基本設計: `docs/design/basic-design.md` 版 1.0（承認済み）の §1.3・§1.4・§3.1〜3.2・§4.1〜4.3・§5・§6・§7.2・§8・§11（U-01 = A、U-06、U-10、C-02）、`docs/decisions/ADR-0003-authentication.md`
@@ -96,10 +96,10 @@
 | B-01 | アプリの URL と秘密の鍵 | `baseURL: env.BETTER_AUTH_URL`、`secret: env.BETTER_AUTH_SECRET`、`basePath: "/api/auth"` | §6.5 |
 | B-02 | 信用する送り元 | `trustedOrigins: [new URL(env.BETTER_AUTH_URL).origin]` | 戻り先の URL を自分のサイトに限る。Better Auth 自身の送り元の確認も残す（二重の守り） |
 | B-03 | DB | `database: drizzleAdapter(drizzle(env.DB), { provider: "sqlite", schema })` | ADR-0002 |
-| B-04 | ログインの方法は Google だけ | `socialProviders: { google: { ... } }` だけを書く。`emailAndPassword: { enabled: false }` を明示する | FR-001, Q-006 |
-| B-05 | Google に求める範囲は `openid`・`email` だけ | `google.disableDefaultScope: true`、`google.scope: ["openid", "email"]` | Better Auth の Google の既定の範囲には `profile`（本名・画像）が入っている認識（要確認 C-02）なので、既定を外して 2 つだけにする。基本設計 §5.3・ADR-0003 |
+| B-04 | ログインの方法は Google だけ | `socialProviders: { google: { ... } }` だけを書く。`emailAndPassword: { enabled: false }` を明示する。`google.disableIdTokenSignIn: true` で ID トークンでのログインも閉じる（§2.6） | FR-001, Q-006 |
+| B-05 | Google に求める範囲は `openid`・`email` だけ | `google.disableDefaultScope: true`、`google.scope: ["openid", "email"]`、`google.includeGrantedScopes: false` | Better Auth の Google の既定の範囲には `profile`（本名・画像）が入っている（1.7.32 で確かめた。§10.1.1）ので、既定を外して 2 つだけにする。既定で付く `include_granted_scopes=true`（前に許可した範囲を合わせて求める）も外す（範囲を広げない側。2026-12-28 PM が採用）。基本設計 §5.3・ADR-0003 |
 | B-06 | 毎回アカウントを選ばせる | `google.prompt: "select_account"` | 家族で 1 台の端末を使う人などが、違う Google アカウントでログインしないように |
-| B-07 | Google のプロフィールから本名・画像を受け取っても使わない | `google.mapProfileToUser: () => ({ name: "", image: null })`、`google.overrideUserInfoOnSignIn: false` | NFR-005。範囲を絞っても、念のため。ログインのたびに利用者の情報を Google の値で上書きする機能も止める |
+| B-07 | Google のプロフィールから本名・画像を受け取っても使わない | `google.mapProfileToUser: () => ({ name: "", image: undefined })`、`google.overrideUserInfoOnSignIn: false` | NFR-005。範囲を絞っても、念のため。ログインのたびに利用者の情報を Google の値で上書きする機能も止める。1.7.32 の型では `image` に `null` を返せないので `undefined` を返す（Google の `picture` を上書きして消す。列は NULL。フックでも null にする。§10.1.1） |
 | B-08 | 2 回目以降のログインで紐付け（account）のトークンを書き換えない | `account.updateAccountOnSignIn: false` | 基本設計 §5.3「ログインのたびに紐付けの行を更新する設定があれば止める」。フック（B-12）でも空にする（二重の守り） |
 | B-09 | 別のログイン方法との自動の紐付けをしない | `account.accountLinking: { enabled: false }` | ログインの方法は Google だけなので不要。紐付けの道を減らす。副作用: 同じメールで Google アカウントを作り直した人はログインできなくなる（§1 の範囲外。手順書で対応） |
 | B-10 | 名前と同意日を Better Auth の利用者に持たせる | `user.additionalFields: { displayName: { type: "string", required: false, input: false }, termsAcceptedAt: { type: "date", required: false, input: false } }` | `getSession` の結果に入り、④ の同意の確認で D1 をもう一度読まずに済む。`input: false` で、Better Auth の API からは書けないようにする（書くのは API-011 だけ） |
@@ -107,14 +107,14 @@
 | B-12 | 保存の直前に空にする・許可アドレスで止める | `databaseHooks: createDatabaseHooks(env, db)`（§2.3） | NFR-005, FR-002 |
 | B-13 | IP アドレスを取らない | `advanced.ipAddress: { disableIpTracking: true }` | NFR-005。フック（B-12）でも空にする |
 | B-14 | Cookie | `advanced.useSecureCookies`: `BETTER_AUTH_URL` が `https:` のとき true（`__Secure-` が付く）。`advanced.defaultCookieAttributes: { httpOnly: true, sameSite: "lax" }`、`advanced.cookiePrefix: "fisherman"` | §6.3。ローカル（`http://localhost:5173`）では Secure を付けられないため、URL で切り替える |
-| B-15 | ID は UUID | `advanced.database.generateId`: `crypto.randomUUID()`（書き方は要確認 C-02） | 基本設計 §5.1 |
+| B-15 | ID は UUID | `advanced.database.generateId: "uuid"`（中で `crypto.randomUUID()` を使う。関数は書かない。§10.1.1） | 基本設計 §5.1 |
 | B-16 | エラーのときの戻り先 | `onAPIError: { errorURL: AUTH_ERROR_PATH }`（`/not-invited`） | 戻り先の指定のない呼び出しでも、Better Auth の既定のエラーの画面（`/api/auth/error`。§2.6 で 404 にしている）に移らないように |
 | B-17 | Better Auth の回数の制限 | `rateLimit: { enabled: false }` | 標準はメモリに数えるので、Worker では効きが不確か。D1 に数える設定は、ログインしていない書き込みが増えるので使わない。API-001 の bot 対策は U-10 = 受け入れ |
 | B-18 | 利用状況の送信 | `telemetry: { enabled: false }` | 外部への送信をしない |
 | B-19 | ログ | `logger: authLogger`（`level: "error"`、出す前に `sanitizeLogMessage` でメールアドレスの形の文字を `<email>` に置き換え、200 文字で切る。置き換えの決め方は表の下の注） | HNS-043 (6)。基本設計 §7.4 |
 | B-20 | 使わない機能 | 利用者の削除・メールの変更・パスワードの機能は既定のまま無効。プラグインは 1 つも入れない | `/api/auth/*` の外からの道は §2.6 で 3 本に限る |
 
-- **ログの置き換えの決め方（B-19・`sanitizeLogMessage`）**: 文を空白で区切り（区切りの空白はそのまま残す）、各区切りのうち `@` か、URL に符号化された `%40`（大文字・小文字を区別しない）を含むものを **丸ごと** `<email>` にする。アドレスの前後の記号（`(`・`,`・`?email=` など）も一緒に消えるが、消し残すより多めに消す側に倒す。正規表現での置き換え（`/\S*@\S*/gu`）は、空白も `@` もない長い文で処理時間が長さの 2 乗に増える（10 万文字で約 11 秒）ため使わず、区切って調べる線形の処理にする。置き換えてから 200 文字で切り、文字数は Unicode の **符号位置** で数える（サロゲートペアの途中で切らない）。
+- **ログの置き換えの決め方（B-19・`sanitizeLogMessage`）**: 文を空白で区切り（区切りの空白はそのまま残す）、各区切りのうち `@` か、URL に符号化された `%40` を含むものを **丸ごと** `<email>` にする。アドレスの前後の記号（`(`・`,`・`?email=` など）も一緒に消えるが、消し残すより多めに消す側に倒す。正規表現での置き換え（`/\S*@\S*/gu`）は、空白も `@` もない長い文で処理時間が長さの 2 乗に増える（10 万文字で約 11 秒）ため使わず、区切って調べる線形の処理にする。置き換えてから 200 文字で切り、文字数は Unicode の **符号位置** で数える（サロゲートペアの途中で切らない）。`%40` は数字だけなので大文字・小文字の違いはなく、そのまま探す（アドレスの部分が大文字でも小文字でも、区切りごと `<email>` になる）。
 - `getAuth(env)` は、同じ `env` のオブジェクトには同じ設定を返す（`WeakMap`）。テストでは `{ ...env, ALLOWED_EMAILS: "..." }` のように別のオブジェクトを渡すと、別の設定になる。
 - `ALLOWED_EMAILS`・`ADMIN_EMAILS` は、設定を作るときではなく、**判定のたびに** `env` から読む（シークレットを変えたら新しい版として反映される。FR-003）。
 
@@ -215,7 +215,7 @@
 | API-002 | `GET /api/auth/callback/google` | そのまま Better Auth に渡す |
 | API-003 | `POST /api/auth/sign-out` | 書き込みの元の確認（§4.1）→ そのまま Better Auth に渡す |
 
-- API-001 の本文を置き換える理由: 送り手が `scopes` に `profile` を足すと本名を求められる、`idToken` を送ると Google の画面を通らない別のログインの道になる、などを、Better Auth の設定によらず塞ぐため（NFR-005・FR-002）。
+- API-001 の本文を置き換える理由: 送り手が `scopes` に `profile` を足すと本名を求められる、`idToken` を送ると Google の画面を通らない別のログインの道になる、などを、Better Auth の設定によらず塞ぐため（NFR-005・FR-002）。あわせて Better Auth の側でも `google.disableIdTokenSignIn: true` で ID トークンでのログインを閉じる（二重の守り。§2.2 の B-04 の `socialProviders.google` に書く。§10.1.1。2026-12-28 PM が採用）。
 - 404 にする例（UT で確かめる）: `GET /api/auth/get-session`、`POST /api/auth/update-user`、`POST /api/auth/sign-up/email`、`POST /api/auth/sign-in/email`、`POST /api/auth/delete-user`、`GET /api/auth/list-sessions`、`GET /api/auth/error`、`GET /api/auth/ok`、`GET /api/auth/sign-in/social`、`POST /api/auth/callback/google`、`GET /api/auth/callback/github`。
 - `/api/auth/*` の 404 は、`/api/auth` の下の最後に「ほかのすべて」を受ける処理を置いて返す（Hono の親の 404 まで落ちると、§3.3 の ① で 401 になってしまうため）。
 
@@ -512,10 +512,10 @@ sequenceDiagram
 | UT-AU-043 | me | 正常 | `admin@example.com` の `GET /api/me`／`member@example.com` | `isAdmin: true`／`false` | FR-032 |
 | UT-AU-044 | 同意 | 異常 | D1 のエラー: ログインした同意前の利用者で、表示名を保存する SQL（`UPDATE` で `display_name` を含むもの）だけが失敗する DB（`failingDb`）を渡して `POST /api/me/onboarding`（DB 全体を壊すと ① で先に失敗するため） | 500 `internal`。ログにメール・表示名がない | HNS-043 (6) |
 | UT-AU-045 | ログアウト | 正常 | ログインした状態で API-003 | 200。その `session` の行が消える。Cookie を消す `Set-Cookie`（同じ Cookie での `GET /api/me` が 401 になることは、`/api/me` が入る PR-4 の UT-AU-056 で確かめる） | FR-005 |
-| UT-AU-046 | ログアウト | 異常・境界 | API-003 を `Origin` なし（403、`session` が残る）／ログインなしで呼ぶ・期限切れのセッションで呼ぶ（500 にならず、行は変わらない。応答の番号は Better Auth の版で確かめて PR-3 で固定する） | 左のとおり。ログインなし・期限切れの応答は 2xx か 4xx（画面はどちらも成功として扱う。§3.5 の 3、UT-AU-117） | FR-005, NFR-002 |
+| UT-AU-046 | ログアウト | 異常・境界 | API-003 を `Origin` なし（403、`session` が残る）／ログインなしで呼ぶ（500 にならず、行は変わらない）／期限切れのセッションで呼ぶ（同じ利用者で `session` を 2 行作り、1 行だけを期限切れにして、その Cookie で呼ぶ） | 左のとおり。期限切れのセッションでは、**その Cookie の `session` の行だけが消え、`user`・`account`・ほかの `session` は変わらない**（better-auth 1.7.32 の動き。§10.1.1。2026-12-28 PM 判断）。ログインなし・期限切れの応答は 200（1.7.32 で確かめた。画面は 2xx・4xx をどちらも成功として扱う。§3.5 の 3、UT-AU-117） | FR-005, NFR-002 |
 | UT-AU-047 | 定時の削除 | 正常・境界 | `verification` に、期限が 過去／ちょうど今／未来 の 3 行を入れて `deleteExpiredVerifications(db, now)` | 過去の 1 行だけ消える | C-02 |
 | UT-AU-048 | 定時の削除 | 正常・異常 | `worker/index.ts` の `scheduled` を呼ぶ／D1 のエラー | 期限切れが消える／例外を外に投げず `verification cleanup failed` だけをログに出す | C-02 |
-| UT-AU-049 | ログ | 正常・境界 | `sanitizeLogMessage("user A.b+c@example.com not allowed")`、200 文字を超える文、`%40`（大文字・小文字）を含む区切り、空白も `@` もない 10 万文字の文 | メールが `<email>` に置き換わる（`%40` を含む区切りも）。区切りの空白は残る。200 文字で切れる（符号位置で数える）。10 万文字でも 50ms 以内に終わる | HNS-043 (6) |
+| UT-AU-049 | ログ | 正常・境界 | `sanitizeLogMessage("user A.b+c@example.com not allowed")`、200 文字を超える文、`%40` を含む区切り（アドレスの部分が小文字・大文字）、空白も `@` もない 10 万文字の文 | メールが `<email>` に置き換わる（`%40` を含む区切りも）。区切りの空白は残る。200 文字で切れる（符号位置で数える）。10 万文字でも 1000ms 以内に終わる（長さの 2 乗の処理なら約 11 秒かかるので検出できる） | HNS-043 (6) |
 | UT-AU-050 | ログ | 異常 | UT-AU-017・019 の実行中の `console.log`・`info`・`warn`・`error` の呼び出しをすべて記録 | どの引数にもテストのメールアドレスが含まれない | HNS-043 (6) |
 | UT-AU-051 | 設定 | 正常 | `getAuth(env)` を同じ `env` で 2 回／別の `env` で呼ぶ | 同じもの／別のもの。`BETTER_AUTH_URL` が `http:` のとき Cookie に `Secure` と `__Secure-` が付かない | NFR-002 |
 | UT-AU-052 | 入口 | 正常 | `worker/index.ts` の `fetch` で、ログインなしの `/api/health` | 401（既存の「routes /api requests」の UT を改める） | FR-002 |
@@ -613,13 +613,15 @@ sequenceDiagram
 | 1 | `feat/FR-001-auth-schema` | FR-001, FR-004, NFR-005, C-02 | §2.1 #1・2・14・17・33（`triggers` だけ）。テーブル 4 つとマイグレーション、期限切れの `verification` の定時の削除 | UT-AU-047・048・**053**（`getTableConfig` で外部キー・一意・索引を §2.4 と照合。`schema.ts` の関数のカバレッジ 100% もこれで満たす）。生成した SQL が §2.4 と一致（レビュー）。CI 成功、カバレッジ 100% | ― |
 | 2 | `feat/FR-002-allowlist-hooks` | FR-002, FR-003, NFR-005, HNS-043 (5)(6) | §2.1 #3〜6。許可アドレスの判定、フックの中身（純粋な関数）、ログの置き換え。`better-auth` をまだ入れない（型は自前で最小限に書く） | UT-AU-001〜011・049・054。CI 成功、カバレッジ 100% | 1 |
 | 3 | `feat/FR-001-better-auth` | FR-001, FR-002, FR-005, NFR-002, NFR-005 | `better-auth` を入れる。§2.1 #7・8・9・10・15・16（`noStore` と `/api/auth` の部分）・18（`ErrorCode`・`ErrorResponse` だけ）・21・33（`vars`）・34・35・36（`shared/**/*.test.ts` を画面の UT の対象に足す）・37。Google の偽物。**本書の要確認 C-02 をこの PR で照合し、結果を本書に反映する**。FND-008 の CPU 時間の実測: ログインの戻り（API-002。Google は偽物）と API-001 をローカルで測り、記録する（Better Auth を入れて最初に重くなる処理のため） | UT-AU-012〜015・017〜026・035（auth の分）・045（行と `Set-Cookie` まで）・046・050・051・**058**（`write-origin.ts` を直接呼ぶ。GET・HEAD・`Content-Type` なし・`Origin: null`）・122。CPU 時間の実測の記録。CI 成功、カバレッジ 100% | 2 |
-| 4 | `feat/FR-002-auth-middleware` | FR-002, FR-003, FR-004, NFR-002 | §2.1 #11・12・15（`handleUnexpectedError`）・16（全体の順番、404 と 503 の形、`app.onError`）・18（残りと `DbHealthResponse`）・19・20・13（API-010・011）・39（CI の E2E の前に `.dev.vars` を作る）。`/api/health`・`/api/health/db` をログイン必須に。既存の `worker/app.test.ts`（health の 200・行数・503、404）をログインして同意した状態の UT（UT-AU-057）に、`worker/index.test.ts` を UT-AU-052 に改める（§3.3）。既存の E2E 2 本を E2E-AU-02 と「`/` が 200」に改め、docker の healthcheck と `playwright.config.ts` の `webServer.url` を `/` に替える（#38）。dev と E2E の前に `.dev.vars.example` を `.dev.vars` に写す手順を CI（#39）と CLAUDE.md に足す（`.dev.vars` はコミットしない）。FND-008 の CPU 時間の実測（ログインの確認と D1 を含む API、**ログインの戻り（API-002）**）をローカルで行い記録する（PR-3 の値と比べる） | UT-AU-016・027〜044・052・055〜057・**059**（`app.onError`）・101・102・121、E2E-AU-02 と「`/` が 200」（CI で `.dev.vars` を写してから動かす）。CPU 時間の実測の記録。CI（E2E を含む）成功、カバレッジ 100% | 3 |
+| 4 | `feat/FR-002-auth-middleware` | FR-002, FR-003, FR-004, NFR-002 | §2.1 #11・12・15（`handleUnexpectedError`）・16（全体の順番、404 と 503 の形、`app.onError`）・18（残りと `DbHealthResponse`）・19・20・13（API-010・011）・39（CI の E2E の前に `.dev.vars` を作る）。`/api/health`・`/api/health/db` をログイン必須に。既存の `worker/app.test.ts`（health の 200・行数・503、404）をログインして同意した状態の UT（UT-AU-057）に、`worker/index.test.ts` を UT-AU-052 に改める（§3.3）。既存の E2E 2 本を E2E-AU-02 と「`/` が 200」に改め、docker の healthcheck と `playwright.config.ts` の `webServer.url` を `/` に替える（#38）。dev と E2E の前に `.dev.vars.example` を `.dev.vars` に写す手順を CI（#39）と CLAUDE.md に足す（`.dev.vars` はコミットしない）。FND-008 の CPU 時間の実測（ログインの確認と D1 を含む API、**ログインの戻り（API-002）**）をローカルで行い記録する（PR-3 の値と比べる）。`/api/*` に共通の本文の大きさの上限（API-001 を含む）を本書に足し、UT で確かめる（§9 の注。2026-12-28 PM 判断） | UT-AU-016・027〜044・052・055〜057・**059**（`app.onError`）・101・102・121、E2E-AU-02 と「`/` が 200」（CI で `.dev.vars` を写してから動かす）。CPU 時間の実測の記録。CI（E2E を含む）成功、カバレッジ 100% | 3 |
 | 5 | `feat/FR-001-login-screens` | FR-001, FR-002, FR-005 | `react-router` を入れる。§2.1 #22（共通の関数 `request`・me・sign-in・sign-out）・23〜26・28〜32。SCR-01・02・15（ログアウト）と門番。既存の `main.test.tsx` を改める（#31。`fetchHealth` だけの偽物では失敗するため）。知らないパスの文言 `notFound`（§4.6・§4.7）の部品は #30 `App.tsx` の中に置く。この時点では `/welcome` のルートがなく、同意前の人は知らないパスの `notFound` の文言になる（PR-6 で SCR-03 を足す。指示者にデプロイを頼むのは PR-6 のあと） | UT-AU-103・104・106〜111・116〜118・120・123〜125、E2E-AU-01（ログインしていないと SCR-01 に移る）・03。CI 成功、カバレッジ 100% | 4（0 が先にマージされていること） |
 | 6 | `feat/FR-004-welcome` | FR-004 | §2.1 #22（onboarding）・27・30（`/welcome` のルートを `RequireAuth` の下に足す。UT-AU-119 の前提）・32。SCR-03。`docs/test/ut-report-auth.md`（テンプレートから。CI の URL・コミット・カバレッジの値） | UT-AU-105・112〜115・119。CI 成功、カバレッジ 100%。UT の報告書がある | 5 |
 
 - どの PR も、`docs/design/detailed/auth.md` と実装の差がないことをレビューで確かめる（phase-implement の出口条件）。PR-3 で要確認の結果に合わせて本書を直すときは、同じ PR に本書の改訂を入れる。
 - 本番・ステージングで実際にログインできるのは、指示者が Google の OAuth の戻り先（3 つ）とシークレット（`BETTER_AUTH_SECRET`・`GOOGLE_CLIENT_SECRET`・`ALLOWED_EMAILS`・`ADMIN_EMAILS`）を設定し、デプロイしたあと（§6.5・ADR-0007）。AI はシークレットを入れない。
 - `wrangler.jsonc` の `BETTER_AUTH_URL` に書くステージング・本番の URL は、指示者の workers.dev のサブドメインが入る。リポジトリは公開なので、URL が公開されることを PR-3 の説明に書く（URL を知っていても許可アドレス以外は何も見られない。要件定義書の前提）。
+- **デプロイの前の確認（PR-3 の注）**: `wrangler.jsonc` のデプロイする環境（`env.staging`・`env.production`）の `vars`（`BETTER_AUTH_URL`・`GOOGLE_CLIENT_ID` など）と `d1_databases` の `database_id` に、仮の値の `REPLACE_WITH_` が 1 つでも残っていたら、**デプロイを止める**（例: `grep -n REPLACE_WITH_ apps/web/wrangler.jsonc` で何も出ないことを確かめてから行う）。残ったままデプロイすると、Google の戻り先や D1 が別の値になり、ログインできない・別の DB を指すため。デプロイの手順を書く PR（FND-011）で、この確認を手順に入れる。
+- **本文の大きさの上限（PR-4 で設計に足す）**: API-001（`routes.ts`）は本文を JSON として読むときに大きさの上限がない。この PR ではコードを変えず、PR-4 で `/api/*` に共通の本文の大きさの上限（値と、超えたときの応答）を本書に足し、UT で確かめる（2026-12-28 PM 判断）。
 
 ### 9.1 要件の追跡表（受入基準 → 確かめるテストと PR）
 
@@ -654,10 +656,10 @@ sequenceDiagram
 | 項目 | 結果 | 本書との違い・扱い |
 |---|---|---|
 | B-01〜B-04・B-06・B-08〜B-14・B-16〜B-19 の項目名 | 想定の名前のまま使える（`advanced.ipAddress.disableIpTracking`・`useSecureCookies`・`defaultCookieAttributes`・`cookiePrefix`、`account.updateAccountOnSignIn`・`accountLinking.enabled`、`onAPIError.errorURL`、`rateLimit.enabled`、`telemetry.enabled`、`logger`（`{ level, log(level, message, ...args) }`）） | なし |
-| B-05 Google の範囲 | 既定は `email`・`profile`・`openid`（認識どおり）。`disableDefaultScope: true` と `scope` で `openid email` だけになる（UT-AU-012）。既定で `include_granted_scopes=true` も付くので、`includeGrantedScopes: false` を足した | 書き足し（範囲を広げない側） |
-| B-07 `mapProfileToUser` | 型の上で `image` に `null` を返せないので `image: undefined` を返す（Google の `picture` を上書きして消す。列は NULL。フックでも null にする） | 書き方だけ違う。結果は同じ（UT-AU-013） |
-| B-15 ID | `advanced.database.generateId: "uuid"`（中で `crypto.randomUUID()`）。関数は書かない | 書き方だけ違う。結果は同じ |
-| §2.6 ID トークンのログイン | 本文の置き換えに加え、`google.disableIdTokenSignIn: true` で Better Auth の側でも閉じた | 書き足し（二重の守り） |
+| B-05 Google の範囲 | 既定は `email`・`profile`・`openid`（認識どおり）。`disableDefaultScope: true` と `scope` で `openid email` だけになる（UT-AU-012）。既定で `include_granted_scopes=true` も付くので、`includeGrantedScopes: false` を足した | 書き足し（範囲を広げない側）。2026-12-28 PM が採用し、§2.2 の B-05 に反映した |
+| B-07 `mapProfileToUser` | 型の上で `image` に `null` を返せないので `image: undefined` を返す（Google の `picture` を上書きして消す。列は NULL。フックでも null にする） | 書き方だけ違う。結果は同じ（UT-AU-013）。§2.2 の B-07 に反映した |
+| B-15 ID | `advanced.database.generateId: "uuid"`（中で `crypto.randomUUID()`）。関数は書かない | 書き方だけ違う。結果は同じ。§2.2 の B-15 に反映した |
+| §2.6 ID トークンのログイン | 本文の置き換えに加え、`google.disableIdTokenSignIn: true` で Better Auth の側でも閉じた | 書き足し（二重の守り）。2026-12-28 PM が採用し、§2.2 の B-04・§2.6 に反映した |
 | フックの引数と戻り値 | 戻り値は `boolean`・`void`・`{ data }` のどれか。`{ data }` は元の値に重ねて保存、`false` で保存を止める。引数の optional の項目は `undefined` も取りうるので、`hooks.ts` の型に `undefined` を足した。`false` のとき、利用者は `/not-invited?error=unable_to_create_user`、セッションは `/not-invited?error=unable_to_create_session` に移る（500 にならない。UT-AU-017〜019） | 型だけ直した |
 | `verification` | 戻り（API-002）で state を読んだときに行を消す（成功でも失敗でも）。UT-AU-022 で 0 行 | なし |
 | ID トークンの署名 | 戻りでは、トークンの交換で受け取った ID トークンを、署名を確かめずに読む。UT の偽物は署名なしの JWT でよい（公開鍵の取得は起きない） | なし |
@@ -665,8 +667,8 @@ sequenceDiagram
 | 秘密の値 | 拒否しない。32 文字未満か乱雑さが低いと warn を出す（`level: "error"` なので出ない。テストの実行中は確かめ自体をしない）。`x` を 32 個のダミーで動く | なし |
 | D1 との組み合わせ | `drizzleAdapter(drizzle(env.DB), { provider: "sqlite", schema })`。トランザクションは既定で使わない（D1 で使えないため、そのままにした） | なし |
 | `getSession` | `returnHeaders: true` で応答のヘッダーを受け取れる。D1 のエラーでは `INTERNAL_SERVER_ERROR` の `APIError` を外に投げる（中で受け止めない） | PR-4 で UT で確かめる |
-| API-003 | ログインなしは 200 `{ success: true }`。**期限切れのセッションでは、Cookie のトークンの行を消して 200**（本人の期限切れの行だけ） | UT-AU-046 の「行は変わらない」と違う。PM の判断待ち（UT は実際の動きで書いた） |
-| P-4 | `account.storeStateStrategy: "cookie"` がある（ログインの途中の値を暗号化した Cookie に持ち、`verification` に書かない） | PM の判断待ち（本書は既定の DB のまま） |
+| API-003 | ログインなしは 200 `{ success: true }`。**期限切れのセッションでは、Cookie のトークンの行を消して 200**（本人の期限切れの行だけ） | PM の判断（2026-12-28）: この動きに合わせ、UT-AU-046 を「その Cookie の `session` の行だけが消え、`user`・`account`・ほかの `session` は変わらない」に直した（`session` を 2 行作って確かめる） |
+| P-4 | `account.storeStateStrategy: "cookie"` がある（ログインの途中の値を暗号化した Cookie に持ち、`verification` に書かない） | この PR では採らない（本書は既定の DB のまま）。PR-4 のあとに変更の要求として検討する（2026-12-28 PM 判断。§10.2 P-4） |
 | C-06 | `pnpm build` の Worker の JS は gzip で約 0.4MB（3MB の内側） | なし |
 
 ### 10.2 未解決の問題（PM の判断）
@@ -676,7 +678,7 @@ sequenceDiagram
 | P-1 | 依頼文の「Google の既定のスコープだけ」と、基本設計 §5.3・ADR-0003 の「`openid` と `email` だけ」。Better Auth の既定には `profile` が入っている認識で、既定のままだと本名・画像を受け取る | 基本設計（承認済み）に合わせ、既定を外して `openid`・`email` だけにした（B-05）。「既定」を「追加の範囲を求めない」の意味と解釈した |
 | P-2 | `onboarding_required`・`conflict`・`internal` のエラーの記号は、基本設計 §4.2 の例にない | 例の追加で、形（`{status, code}`）は同じなので、基本設計の変更ではないと考えた。PM が違うと判断すれば `forbidden` などにまとめる。API-091 の 503 も `internal` を使い、いまの `{status, message}` を §4.2 の形に合わせる（§3.3・§5） |
 | P-3 | SCR-02 は、許可していない場合だけでなく、Google のエラー・state の誤りなどでも表示される | 理由を区別せず、「時間をおいてもう一度」を文言に足した（§4.6）。理由を区別すると、Better Auth の内部の記号に依存し、許可していないことの手がかりも増えるため |
-| P-4 | Better Auth の版によっては、ログインの途中の値を DB でなく Cookie に持つ設定がある可能性がある（あれば API-001 の未ログインの書き込みがなくなり、U-10 と C-02 の問題が消える） | 本書は基本設計どおり DB に持つ。PR-3 で設定の有無を確かめ、あれば PM が基本設計の変更（`change-request`）を検討する |
+| P-4 | Better Auth の版によっては、ログインの途中の値を DB でなく Cookie に持つ設定がある可能性がある（あれば API-001 の未ログインの書き込みがなくなり、U-10 と C-02 の問題が消える） | 本書は基本設計どおり DB に持つ。PR-3 で設定の有無を確かめ、あれば PM が基本設計の変更（`change-request`）を検討する。**結果**: 1.7.32 に `account.storeStateStrategy: "cookie"` がある（§10.1.1）。この PR では採らず、PR-4 のあとに変更の要求として検討する（2026-12-28 PM 判断） |
 | P-5 | 基本設計 §5.1 の ER 図にない列（`account` のトークンの有効期限・`scope`・`password`、`verification` の `created_at`・`updated_at`）を足す | Better Auth が必須とするためで、すべて「常に空」か個人情報でないので、NFR-005 と矛盾しない。ER 図は主な列を示したものと解釈した |
 | P-6 | 表示名の使えない文字（制御文字と、文字の向きを変える記号。§4.3）は、基本設計 §4.3 の表示名の規則（1〜20 文字、前後の空白を取る）にない | 基本設計の規則を狭める追加で、エラーの形（400 `invalid_input`）と画面・サーバーで同じ規則を使うことは変わらないので、P-2 と同じく基本設計の変更ではないと考えた（`change-request` は出さない）。PM が違うと判断すれば `change-request` で基本設計 §4.3 に足す |
 
@@ -730,3 +732,10 @@ sequenceDiagram
 | 41 | §2.3: 値を空にする関数が、作るときに `data` にない項目をどう扱うかが書かれていない | Minor | 作るときも更新のときも `data` に入っている項目だけを空にし、作るときに項目がなくても DB の既定が空なので結果は同じ、と §2.3 に書いた | reviewer（2026-12-28、PR-2） |
 | 42 | PR-2 `worker/auth/log.ts`: URL に符号化された `%40` を含むアドレスが残る | Minor | `%40`（大文字・小文字を区別しない）を含む区切りも `<email>` にした（B-19 の注・§7）。UT-AU-049 に足した | reviewer（2026-12-28、PR-2） |
 | 43 | PR-2 `worker/env.d.ts`: `ALLOWED_EMAILS`・`ADMIN_EMAILS` は未設定のことがあるのに `string` の型 | Minor | `string \| undefined` にした。読むのは `worker/auth/allowlist.ts`（未設定なら空の一覧）を通す | reviewer（2026-12-28、PR-2） |
+| 44 | §6.1 UT-AU-046: 期限切れのセッションでのログアウトは、better-auth 1.7.32 ではその Cookie の `session` の行を消すので、「行は変わらない」と食い違う | Major | PM の判断のとおり、「その Cookie の `session` の行だけが消え、`user`・`account`・ほかの `session` は変わらない」に直した。UT は `session` を 2 行作り、1 行だけ消えることを確かめる形にした（§10.1.1 の API-003） | reviewer（2026-12-28、PR-3） |
+| 45 | §2.2 B-05・B-07・B-15、§2.6: `includeGrantedScopes: false`・`disableIdTokenSignIn: true` と書き方の違いが §10.1.1 にしかない | Minor | PM が両方の書き足しを採用した。B-04・B-05・B-07・B-15 と §2.6 の本文に反映し、§10.1.1 から参照した | reviewer（2026-12-28、PR-3） |
+| 46 | §10.1.1 P-4: `storeStateStrategy: "cookie"` の扱いが決まっていない | Minor | この PR では採らず、PR-4 のあとに変更の要求として検討すると §10.1.1 と §10.2 P-4 に書いた（2026-12-28 PM 判断） | reviewer（2026-12-28、PR-3） |
+| 47 | `wrangler.jsonc` の `vars` に仮の値の `REPLACE_WITH_` が残ったままデプロイされるおそれがある | Minor | §9 の注に、残っていたらデプロイを止める確認を書いた（デプロイの手順を書く PR で手順に入れる） | reviewer（2026-12-28、PR-3） |
+| 48 | API-001（`routes.ts`）: 本文の大きさに上限がない | Minor | この PR ではコードを変えず、PR-4 で `/api/*` に共通の上限を本書に足すと §9 の PR-4 の行と注に書いた（2026-12-28 PM 判断） | reviewer（2026-12-28、PR-3） |
+| 49 | PR-2 `worker/auth/log.ts`: `%40` は数字だけなので、`toLowerCase()` は意味がない。B-19 の注と UT の名前（uppercase・mixed case hex）も実際と合わない | Minor | `toLowerCase()` を外し、B-19 の注と UT-AU-049 の書き方を「`%40` を含む区切り（アドレスの部分が小文字・大文字）」に、UT の名前を「アドレスの部分の大文字・小文字」に直した | reviewer（2026-12-28、PR-2・PR-3） |
+| 50 | PR-2 `worker/auth/log.test.ts`: 10 万文字の UT の閾値 50ms は CI の遅さで誤って失敗しうる | Minor | 1000ms に緩めた（長さの 2 乗の処理なら約 11 秒かかるので検出できる）。UT-AU-049 も直した | reviewer（2026-12-28、PR-2・PR-3） |

@@ -50,20 +50,24 @@ describe("UT-AU-049: sanitizeLogMessage", () => {
   });
 
   it.each([
-    ["lowercase", "callback?email=member%40example.com failed"],
-    ["uppercase", "callback?email=member%40EXAMPLE.COM failed"],
-    ["mixed case hex", "callback?email=MEMBER%40example.com failed"],
-  ])("replaces a part containing URL-encoded %%40 (%s)", (_label, message) => {
-    const result = sanitizeLogMessage(message);
+    ["lowercase address", "callback?email=member%40example.com failed"],
+    ["uppercase domain", "callback?email=member%40EXAMPLE.COM failed"],
+    ["uppercase local part", "callback?email=MEMBER%40example.com failed"],
+  ])(
+    "replaces a part containing URL-encoded %%40 whatever the address case (%s)",
+    (_label, message) => {
+      const result = sanitizeLogMessage(message);
 
-    expect(result).toBe("<email> failed");
-    expect(result.toLowerCase()).not.toContain("member");
-  });
+      expect(result).toBe("<email> failed");
+      expect(result.toLowerCase()).not.toContain("member");
+    },
+  );
 
   it("does not treat %4 or %41 as an email address", () => {
     expect(sanitizeLogMessage("rate %4 and %41 ok")).toBe("rate %4 and %41 ok");
   });
 
+  // 閾値は 1000ms。長さの 2 乗の処理なら 10 万文字で約 11 秒かかるので検出でき、CI の遅さで誤って失敗しにくい
   it("handles 100,000 characters without whitespace or @ quickly (linear time)", () => {
     const long = "a".repeat(100_000);
     const start = performance.now();
@@ -71,7 +75,7 @@ describe("UT-AU-049: sanitizeLogMessage", () => {
     const elapsed = performance.now() - start;
 
     expect(result).toBe("a".repeat(200));
-    expect(elapsed).toBeLessThan(50);
+    expect(elapsed).toBeLessThan(1000);
   });
 
   it("handles 100,000 characters of many short parts quickly (linear time)", () => {
@@ -81,7 +85,7 @@ describe("UT-AU-049: sanitizeLogMessage", () => {
     const elapsed = performance.now() - start;
 
     expect(result).toBe("ab ".repeat(67).slice(0, 200));
-    expect(elapsed).toBeLessThan(50);
+    expect(elapsed).toBeLessThan(1000);
   });
 
   it("counts characters by code point (does not split a surrogate pair)", () => {
