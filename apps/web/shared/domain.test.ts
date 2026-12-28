@@ -8,8 +8,8 @@ import {
   SPOT_CHANGE_FIELDS,
 } from "./domain";
 
-// 値の一覧が詳細設計 features.md §2.2・§4.2 と一致する（DB の値・API の値になるので、変えると保存済みの行と合わなくなる）
-describe("shared/domain: 値の一覧", () => {
+// UT-FT-100: 値の一覧が詳細設計 features.md §2.2・§4.2 と一致する（DB の値・API の値になるので、変えると保存済みの行と合わなくなる）
+describe("UT-FT-100: shared/domain の値の一覧", () => {
   it("料金・釣りの可否・情報源", () => {
     expect(FEE_STATUSES).toEqual(["free", "paid", "unknown"]);
     expect(FISHING_STATUSES).toEqual(["allowed", "conditional", "banned", "unknown"]);
