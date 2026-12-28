@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "./AuthProvider";
-import { RequireAuth, RequireOnboarding } from "./RequireAuth";
+import { RequireAdmin, RequireAuth, RequireOnboarding } from "./RequireAuth";
 
 // UT-AU-107（RequireAuth）と、RequireOnboarding の分かれ方。詳細設計 auth.md §4.6・§6.2
 
@@ -167,5 +167,56 @@ describe("RequireAuth", () => {
       "接続できません。もう一度お試しください。",
     );
     expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+});
+
+// UT-FT-143 の RequireAdmin（features.md §2.1 #56・§4.7.1）。運営者でないときの一覧の画面は AdminReportsPage.test.tsx
+describe("RequireAdmin", () => {
+  function renderAdminGuard(guarded: boolean) {
+    const content = (
+      <RequireAdmin>
+        <p>admin data</p>
+      </RequireAdmin>
+    );
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/" element={guarded ? <RequireAuth>{content}</RequireAuth> : content} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it("shows the children to an admin", async () => {
+    stubFetch(Response.json({ ...memberMe, isAdmin: true }));
+
+    renderAdminGuard(true);
+
+    expect(await screen.findByText("admin data")).toBeInTheDocument();
+  });
+
+  it("shows only notFound to a member who is not an admin", async () => {
+    stubFetch(Response.json(memberMe));
+
+    renderAdminGuard(true);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "ページが見つかりません" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("admin data")).not.toBeInTheDocument();
+  });
+
+  it("shows only notFound before /api/me is read (not a member state)", () => {
+    const fetchFn = stubFetch();
+
+    renderAdminGuard(false);
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "ページが見つかりません" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("admin data")).not.toBeInTheDocument();
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 });

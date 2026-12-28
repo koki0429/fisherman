@@ -166,6 +166,10 @@ export const ja = {
   catchPostedAt: "投稿",
   // 通報（F9 で使う）
   reportButton: "通報",
+  // 「通報」のボタンの説明（aria-describedby。釣り場と釣果の「通報」が並ぶ画面で、何を通報するかを読み上げる。
+  // F9 のレビューで足した。§11 の 36）
+  reportSpotHelp: "この釣り場を通報します。",
+  reportCatchHelp: "この釣果を通報します。",
   reportTitle: "通報する",
   reportReasonLabel: "理由",
   reasonIllegal: "違法の疑い",
@@ -191,6 +195,10 @@ export const ja = {
   adminUnhide: "表示に戻す",
   adminReporter: "通報したメンバー",
   adminReportedAt: "通報の日時",
+  // SCR-14 のメモの見出し（F9 で足した。reportMemoLabel の「（任意）」は入力欄のための文言のため。§11 の 35）
+  adminReportMemo: "メモ",
+  // SCR-14 の釣果の投稿者の見出し（F9 で足した。§11 の 35）
+  adminCatchAuthor: "投稿したメンバー",
   reportStatusOpen: "未対応",
   // 規約（F10）
   legalEnactedOn: "制定日",

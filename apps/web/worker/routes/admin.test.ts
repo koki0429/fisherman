@@ -1,7 +1,15 @@
 import { env } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AdminReportItem, AdminReportsResponse } from "../../shared/api";
+import type {
+  AdminReportItem,
+  AdminReportsResponse,
+  CatchListResponse,
+  SpotChangesResponse,
+  SpotDetailResponse,
+  SpotListResponse,
+} from "../../shared/api";
+import { manilaToday } from "../../shared/date";
 import { apiRequest, resetAuthTables, signIn } from "../../test/auth-helpers";
 import {
   featureRowsSnapshot,
@@ -50,6 +58,46 @@ function postReport(cookie: string, targetType: "catch" | "spot", targetId: stri
     cookie,
     body: JSON.stringify({ targetType, targetId, reason: "illegal", memo }),
   });
+}
+
+// メンバー・運営者が読む API（F3・F4 の API。UT-FT-064・065 の残り。§6.1 の注・§9 F9）
+function getAs(cookie: string, path: string) {
+  return apiRequest(env, path, { cookie });
+}
+
+// API-020 の一覧の id（全体か、釣り場ごと）
+async function catchIds(cookie: string, spotId?: string): Promise<string[]> {
+  const query = spotId === undefined ? "" : `?spotId=${spotId}`;
+  const response = await getAs(cookie, `/api/catches${query}`);
+  expect(response.status).toBe(200);
+  return (await response.json<CatchListResponse>()).catches.map((item) => item.id);
+}
+
+// API-030 の一覧の id
+async function spotIds(cookie: string): Promise<string[]> {
+  const response = await getAs(cookie, "/api/spots");
+  expect(response.status).toBe(200);
+  return (await response.json<SpotListResponse>()).spots.map((item) => item.id);
+}
+
+// API-021 の投稿（今日の釣果）
+function postCatch(cookie: string, spotId: string) {
+  return apiRequest(env, "/api/catches", {
+    method: "POST",
+    cookie,
+    body: JSON.stringify({
+      spotId,
+      caughtOn: manilaToday(new Date()),
+      species: null,
+      sizeText: null,
+      count: null,
+      body: null,
+    }),
+  });
+}
+
+function deleteCatchRequest(cookie: string, id: string) {
+  return apiRequest(env, `/api/catches/${id}`, { method: "DELETE", cookie });
 }
 
 interface HiddenRow {
@@ -385,6 +433,46 @@ describe("UT-FT-064: 釣果の非表示と解除（API-062）", () => {
     // 解除のあとは通報できる
     expect((await postReport(member.cookie, "catch", catchId)).status).toBe(201);
   });
+
+  it("非表示の間は、メンバーの API-020（全体・釣り場ごと）に出ず、本人の削除（API-023）も 404。運営者には hidden: true で出る。解除で戻る", async () => {
+    const spotId = await insertSpot();
+    const ownCatch = await insertCatch({ spotId, userId: member.id });
+    const otherCatch = await insertCatch({ spotId, userId: otherId });
+
+    expect((await setVisibility(admin.cookie, "catches", ownCatch, { hidden: true })).status).toBe(
+      200,
+    );
+
+    // メンバーには出ない（全体・釣り場ごと）。ほかの釣果は出る
+    expect(await catchIds(member.cookie)).toEqual([otherCatch]);
+    expect(await catchIds(member.cookie, spotId)).toEqual([otherCatch]);
+    // 本人でも削除できない（ないものと同じ 404）。行は残る
+    const blocked = await deleteCatchRequest(member.cookie, ownCatch);
+    expect(blocked.status).toBe(404);
+    expect(await blocked.json()).toMatchObject({ status: "error", code: "not_found" });
+    expect(await hiddenRow("catch_post", ownCatch)).not.toBeNull();
+    // 運営者には出る（釣果そのものだけが非表示）
+    const adminView = await (await getAs(admin.cookie, "/api/catches")).json<CatchListResponse>();
+    expect(
+      adminView.catches.map(({ id, hidden, spotHidden }) => ({ id, hidden, spotHidden })),
+    ).toEqual(
+      expect.arrayContaining([
+        { id: ownCatch, hidden: true, spotHidden: false },
+        { id: otherCatch, hidden: false, spotHidden: false },
+      ]),
+    );
+    expect(adminView.catches).toHaveLength(2);
+
+    expect((await setVisibility(admin.cookie, "catches", ownCatch, { hidden: false })).status).toBe(
+      200,
+    );
+
+    // 解除で、メンバーにまた出て、本人が削除できる
+    expect((await catchIds(member.cookie)).sort()).toEqual([ownCatch, otherCatch].sort());
+    expect((await catchIds(member.cookie, spotId)).sort()).toEqual([ownCatch, otherCatch].sort());
+    expect((await deleteCatchRequest(member.cookie, ownCatch)).status).toBe(200);
+    expect(await hiddenRow("catch_post", ownCatch)).toBeNull();
+  });
 });
 
 describe("UT-FT-065: 釣り場の非表示と解除（API-063）", () => {
@@ -424,6 +512,78 @@ describe("UT-FT-065: 釣り場の非表示と解除（API-063）", () => {
     );
     expect((await postReport(member.cookie, "spot", spotId)).status).toBe(201);
     expect((await postReport(member.cookie, "catch", catchId)).status).toBe(201);
+  });
+
+  it("非表示の間は、メンバーの API-030 に出ず、API-032・034・020（spotId）は 404、タイムライン（API-020）からその釣り場の釣果が消え、投稿（API-021）は 400。運営者には出る。解除で戻る", async () => {
+    const spotId = await insertSpot({ name: "隠す釣り場" });
+    const otherSpot = await insertSpot({ name: "ほかの釣り場" });
+    const catchId = await insertCatch({ spotId, userId: member.id });
+    const otherCatch = await insertCatch({ spotId: otherSpot, userId: otherId });
+    await env.DB.prepare(
+      "INSERT INTO spot_change (id, spot_id, field, changed_by, changed_at) VALUES (?, ?, 'created', ?, ?)",
+    )
+      .bind(crypto.randomUUID(), spotId, member.id, Date.now())
+      .run();
+
+    expect((await setVisibility(admin.cookie, "spots", spotId, { hidden: true })).status).toBe(200);
+    const rowsWhileHidden = await featureRowsSnapshot();
+
+    // API-030: 一覧に出ない
+    expect(await spotIds(member.cookie)).toEqual([otherSpot]);
+    // API-032・034・020（spotId）: ないものと同じ 404
+    for (const path of [
+      `/api/spots/${spotId}`,
+      `/api/spots/${spotId}/changes`,
+      `/api/catches?spotId=${spotId}`,
+    ]) {
+      const response = await getAs(member.cookie, path);
+      expect(response.status, path).toBe(404);
+      expect(await response.json(), path).toMatchObject({ status: "error", code: "not_found" });
+    }
+    // API-020: その釣り場の釣果はタイムラインからも消える（釣果そのものの hidden_at は空のまま）
+    expect(await catchIds(member.cookie)).toEqual([otherCatch]);
+    expect(await hiddenRow("catch_post", catchId)).toMatchObject({ hidden_at: null });
+    // API-023: その釣り場の自分の釣果も消せない（404）
+    expect((await deleteCatchRequest(member.cookie, catchId)).status).toBe(404);
+    // API-021: その釣り場には投稿できない（400）。運営者もできない（§4.6.2）
+    const post = await postCatch(member.cookie, spotId);
+    expect(post.status).toBe(400);
+    expect(await post.json()).toMatchObject({ status: "error", code: "invalid_input" });
+    expect((await postCatch(admin.cookie, spotId)).status).toBe(400);
+    // 何も保存されていない・消えていない
+    expect(await featureRowsSnapshot()).toEqual(rowsWhileHidden);
+
+    // 運営者には出る（釣り場は hidden: true、その釣り場の釣果は spotHidden: true）
+    const adminSpots = await (await getAs(admin.cookie, "/api/spots")).json<SpotListResponse>();
+    expect(adminSpots.spots).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: spotId, hidden: true })]),
+    );
+    const adminSpot = await getAs(admin.cookie, `/api/spots/${spotId}`);
+    expect(adminSpot.status).toBe(200);
+    expect((await adminSpot.json<SpotDetailResponse>()).spot.hidden).toBe(true);
+    const adminChanges = await getAs(admin.cookie, `/api/spots/${spotId}/changes`);
+    expect(adminChanges.status).toBe(200);
+    expect((await adminChanges.json<SpotChangesResponse>()).changes).toHaveLength(1);
+    const adminCatches = await (
+      await getAs(admin.cookie, `/api/catches?spotId=${spotId}`)
+    ).json<CatchListResponse>();
+    expect(
+      adminCatches.catches.map(({ id, hidden, spotHidden }) => ({ id, hidden, spotHidden })),
+    ).toEqual([{ id: catchId, hidden: false, spotHidden: true }]);
+
+    expect((await setVisibility(admin.cookie, "spots", spotId, { hidden: false })).status).toBe(
+      200,
+    );
+
+    // 解除で元に戻る
+    expect((await spotIds(member.cookie)).sort()).toEqual([spotId, otherSpot].sort());
+    expect((await getAs(member.cookie, `/api/spots/${spotId}`)).status).toBe(200);
+    const changes = await getAs(member.cookie, `/api/spots/${spotId}/changes`);
+    expect(changes.status).toBe(200);
+    expect((await changes.json<SpotChangesResponse>()).changes).toHaveLength(1);
+    expect(await catchIds(member.cookie, spotId)).toEqual([catchId]);
+    expect((await catchIds(member.cookie)).sort()).toEqual([catchId, otherCatch].sort());
+    expect((await postCatch(member.cookie, spotId)).status).toBe(201);
   });
 });
 

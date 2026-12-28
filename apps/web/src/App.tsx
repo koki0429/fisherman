@@ -1,9 +1,10 @@
 import { lazy, Suspense } from "react";
 import { Outlet, Route, Routes, useLocation } from "react-router";
 import { AuthProvider } from "./auth/AuthProvider";
-import { RequireAuth, RequireOnboarding } from "./auth/RequireAuth";
+import { RequireAdmin, RequireAuth, RequireOnboarding } from "./auth/RequireAuth";
 import { Header } from "./components/Header";
 import { t } from "./i18n";
+import { AdminReportsPage } from "./pages/AdminReportsPage";
 import { CatchNewPage } from "./pages/CatchNewPage";
 import { PrivacyPage, TermsPage } from "./pages/LegalPages";
 import { LoginPage } from "./pages/LoginPage";
@@ -88,6 +89,15 @@ export function App() {
             <Route path="/spots/new" element={<SpotNewRoute />} />
             <Route path="/spots/:id" element={<SpotDetailPage />} />
             <Route path="/spots/:id/edit" element={<SpotEditPage />} />
+            {/* SCR-14 通報の一覧（F9）。運営者だけ。運営者でなければ知らないパスと同じ文言（RequireAdmin） */}
+            <Route
+              path="/admin/reports"
+              element={
+                <RequireAdmin>
+                  <AdminReportsPage />
+                </RequireAdmin>
+              }
+            />
             <Route path="*" element={<NotFound />} />
           </Route>
         </Route>
