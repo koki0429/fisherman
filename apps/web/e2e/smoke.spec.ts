@@ -16,7 +16,7 @@ test("E2E-AU-01: ログインなしで / を開くと /login に移る", async (
 
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("button", { name: "Google でログイン" })).toBeVisible();
-  await expect(page.getByTestId("health-status")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "タイムライン" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "ログアウト" })).toHaveCount(0);
 });
 

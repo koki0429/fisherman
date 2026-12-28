@@ -11,8 +11,8 @@ describe("locales", () => {
 
 describe("translate", () => {
   it("returns the Japanese message", () => {
-    expect(translate("ja", "healthOk")).toBe("正常");
-    expect(translate("ja", "healthError")).toBe("利用できません");
+    expect(translate("ja", "logout")).toBe("ログアウト");
+    expect(translate("ja", "timelineTitle")).toBe("タイムライン");
   });
 });
 
@@ -21,7 +21,7 @@ describe("t", () => {
     for (const key of Object.keys(ja) as (keyof typeof ja)[]) {
       expect(t(key)).toBe(ja[key]);
     }
-    expect(t("healthLoading")).toBe("確認中…");
+    expect(t("loading")).toBe("読み込み中…");
   });
 });
 
