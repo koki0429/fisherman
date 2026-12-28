@@ -10,6 +10,7 @@ import { noStore } from "./middleware/no-store";
 import { requireOnboarded } from "./middleware/onboarding";
 import { type AppEnv, requireMember } from "./middleware/session";
 import { checkWriteOrigin } from "./middleware/write-origin";
+import { catchRoutes } from "./routes/catches";
 import { meRoutes } from "./routes/me";
 
 // 登録の順番は詳細設計 auth.md §3.3。
@@ -30,6 +31,8 @@ app.use("*", requireOnboarded);
 // 6. 各 API。/api/admin/* は最初に ⑤ 運営者か（403 forbidden。features.md §2.3）
 app.use("/admin/*", requireAdmin);
 app.route("/me", meRoutes);
+// API-020・021・023（features.md §4.6.1〜4.6.3）
+app.route("/catches", catchRoutes);
 
 // API-090
 app.get("/health", (c) => c.json<HealthResponse>({ status: "ok" }));

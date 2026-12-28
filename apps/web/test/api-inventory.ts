@@ -58,6 +58,42 @@ export const API_INVENTORY: readonly ApiEntry[] = [
     beforeOnboarding: false,
     usesFeatureTables: false,
   },
+  // 釣果の API（PR-F4）。path の ID は例の値（行はない。①〜④ の確かめで止まる・偽物の D1 で失敗する）
+  {
+    id: "API-020",
+    method: "GET",
+    route: "/api/catches",
+    path: "/api/catches",
+    admin: false,
+    beforeOnboarding: false,
+    usesFeatureTables: true,
+  },
+  {
+    id: "API-021",
+    method: "POST",
+    route: "/api/catches",
+    path: "/api/catches",
+    admin: false,
+    beforeOnboarding: false,
+    usesFeatureTables: true,
+    body: {
+      spotId: "0b6f5c1e-8a2d-4c3b-9e7f-1a2b3c4d5e6f",
+      caughtOn: "2026-12-01",
+      species: "アジ",
+      sizeText: "25cm",
+      count: 3,
+      body: "朝まずめに釣れた",
+    },
+  },
+  {
+    id: "API-023",
+    method: "DELETE",
+    route: "/api/catches/:id",
+    path: "/api/catches/0b6f5c1e-8a2d-4c3b-9e7f-1a2b3c4d5e6f",
+    admin: false,
+    beforeOnboarding: false,
+    usesFeatureTables: true,
+  },
 ];
 
 // 書き込みの API か（GET 以外）
