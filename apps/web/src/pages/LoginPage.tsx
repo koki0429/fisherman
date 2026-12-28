@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate } from "react-router";
 import { startGoogleSignIn } from "../api";
 import { useAuth } from "../auth/AuthProvider";
@@ -9,11 +9,33 @@ export function LoginPage() {
   const { state, refresh } = useAuth();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     // 既にログインしていれば / に移す
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    // Google の画面からブラウザの戻るボタンで戻ると、押したあとの状態のまま bfcache から復元される。
+    // そのときはボタンを押せる状態に戻す（詳細設計 auth.md §4.6）
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setPending(false);
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, []);
+
+  useEffect(() => {
+    // 失敗のあとは、押せる状態に戻ったボタンにフォーカスを戻す（押している間は押せなくしたため）
+    if (failed) {
+      buttonRef.current?.focus();
+    }
+  }, [failed]);
 
   if (state.status === "member" || state.status === "onboarding") {
     return <Navigate to="/" replace />;
@@ -33,7 +55,7 @@ export function LoginPage() {
     <main>
       <h1>{t("appTitle")}</h1>
       <h2>{t("loginTitle")}</h2>
-      <button type="button" disabled={pending} onClick={signIn}>
+      <button ref={buttonRef} type="button" disabled={pending} onClick={signIn}>
         {t("loginWithGoogle")}
       </button>
       {failed && <p role="alert">{t("loginStartFailed")}</p>}

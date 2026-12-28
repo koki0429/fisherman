@@ -5,7 +5,7 @@ import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "r
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 
-// UT-AU-111・118・124（PR-5 の時点のルート）。詳細設計 auth.md §4.6・§6.2
+// UT-AU-111・118・124・126（PR-5 の時点のルート）。詳細設計 auth.md §4.6・§6.2
 
 const memberMe = { status: "ok", displayName: "太郎", onboarded: true, isAdmin: false };
 const onboardingMe = { status: "ok", displayName: null, onboarded: false, isAdmin: false };
@@ -93,6 +93,34 @@ describe("App routes", () => {
     );
     expect(document.body).not.toHaveTextContent("unable_to_create_session");
     expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  // UT-AU-126: SCR-12・13 は公開の仮のページ。門番の外なので、API を呼ばずに出る
+  it.each([
+    ["/terms", "利用規約"],
+    ["/privacy", "プライバシーポリシー"],
+  ])("shows the public placeholder page at %s without calling any API", (path, title) => {
+    const fetchFn = stubApi([unauthorized]);
+
+    renderApp([path]);
+
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+    expect(screen.getByText("準備中です。")).toBeInTheDocument();
+    expect(screen.getByRole("main")).toBeInTheDocument();
+    expect(pathOf()).toBe(path);
+    expect(screen.queryByRole("button", { name: "ログアウト" })).not.toBeInTheDocument();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("opens the terms page from the link on SCR-01 while signed out", async () => {
+    const user = userEvent.setup();
+    stubApi([unauthorized]);
+    renderApp(["/login"]);
+
+    await user.click(await screen.findByRole("link", { name: "利用規約" }));
+
+    expect(screen.getByRole("heading", { level: 1, name: "利用規約" })).toBeInTheDocument();
+    expect(pathOf()).toBe("/terms");
   });
 
   it("moves / to /login when signed out, without showing data", async () => {

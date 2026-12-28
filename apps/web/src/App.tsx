@@ -4,6 +4,7 @@ import { RequireAuth, RequireOnboarding } from "./auth/RequireAuth";
 import { Header } from "./components/Header";
 import { t } from "./i18n";
 import { HomePage } from "./pages/HomePage";
+import { PrivacyPage, TermsPage } from "./pages/LegalPages";
 import { LoginPage } from "./pages/LoginPage";
 import { NotInvitedPage } from "./pages/NotInvitedPage";
 
@@ -31,6 +32,9 @@ export function App() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/not-invited" element={<NotInvitedPage />} />
+        {/* SCR-12・13 は公開のページ（門番の外。§4.6） */}
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
         <Route element={<MemberLayout />}>
           <Route
             index

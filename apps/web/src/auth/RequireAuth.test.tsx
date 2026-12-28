@@ -66,6 +66,9 @@ describe("RequireAuth", () => {
     renderGuarded();
 
     expect(screen.getByRole("status")).toHaveTextContent("読み込み中…");
+    // 読み込み中の表示も main と見出しで包む
+    expect(screen.getByRole("main")).toContainElement(screen.getByRole("status"));
+    expect(screen.getByRole("heading", { level: 1, name: "fisherman" })).toBeInTheDocument();
     expect(screen.queryByText("member data")).not.toBeInTheDocument();
     expect(fetchFn).toHaveBeenCalledTimes(1);
     expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/me");
@@ -122,5 +125,40 @@ describe("RequireAuth", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("接続できません");
     expect(screen.getByRole("button", { name: "再読み込み" })).toBeInTheDocument();
+  });
+
+  it("wraps the connection error in main with a heading, without taking the focus at first", async () => {
+    stubFetch(new TypeError("Failed to fetch"));
+
+    renderGuarded();
+
+    const alert = await screen.findByRole("alert");
+    const main = screen.getByRole("main");
+    expect(main).toContainElement(alert);
+    expect(main).toContainElement(screen.getByRole("button", { name: "再読み込み" }));
+    expect(screen.getByRole("heading", { level: 1, name: "fisherman" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "再読み込み" })).not.toHaveFocus();
+  });
+
+  it("moves the focus back to the retry button when reading fails again", async () => {
+    const user = userEvent.setup();
+    const second = deferred<Response>();
+    const fetchFn = stubFetch(new TypeError("Failed to fetch"), second.promise);
+
+    renderGuarded();
+    await user.click(await screen.findByRole("button", { name: "再読み込み" }));
+
+    // 読み直している間はボタンが消え、読み込み中だけを出す
+    expect(screen.getByRole("status")).toHaveTextContent("読み込み中…");
+    expect(screen.queryByRole("button", { name: "再読み込み" })).not.toBeInTheDocument();
+
+    await act(async () => {
+      second.resolve(Response.json({ status: "error", code: "internal" }, { status: 503 }));
+      await second.promise;
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("接続できません");
+    expect(screen.getByRole("button", { name: "再読み込み" })).toHaveFocus();
+    expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 });

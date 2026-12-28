@@ -23,6 +23,10 @@ export const ja = {
   connectionError: "接続できません。もう一度お試しください。",
   retry: "再読み込み",
   notFound: "ページが見つかりません",
+  // 利用規約・プライバシーポリシーの仮のページ（SCR-12・13。本物の文は FR-042 の PR で入れる。auth.md §4.6）
+  termsTitle: "利用規約",
+  privacyTitle: "プライバシーポリシー",
+  comingSoon: "準備中です。",
 } as const;
 
 export type MessageKey = keyof typeof ja;

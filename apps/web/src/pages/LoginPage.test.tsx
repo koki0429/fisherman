@@ -6,7 +6,7 @@ import { startGoogleSignIn } from "../api";
 import { AuthProvider } from "../auth/AuthProvider";
 import { LoginPage } from "./LoginPage";
 
-// UT-AU-109・110（SCR-01）。詳細設計 auth.md §4.6・§6.2
+// UT-AU-109・110・127（SCR-01）。詳細設計 auth.md §4.6・§6.2
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
   startGoogleSignIn: vi.fn(),
@@ -103,6 +103,11 @@ describe("LoginPage", () => {
 
     await user.click(button);
     expect(button).toBeDisabled();
+    // 押せない間にフォーカスが外れた状態（ブラウザは押せなくなったボタンからフォーカスを外す）を作る
+    act(() => {
+      button.blur();
+    });
+    expect(button).not.toHaveFocus();
     await act(async () => {
       start.reject(new Error("Unexpected sign-in URL"));
       await start.promise.catch(() => undefined);
@@ -110,12 +115,55 @@ describe("LoginPage", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent("ログインを始められませんでした");
     expect(button).toBeEnabled();
+    expect(button).toHaveFocus();
 
     // もう一度押すと、前のエラーを消して始め直す
     mockedStart.mockReturnValue(new Promise<void>(() => undefined));
     await user.click(button);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(mockedStart).toHaveBeenCalledTimes(2);
+  });
+
+  it("enables the button again when the page is restored from the back-forward cache", async () => {
+    const user = userEvent.setup();
+    mockedStart.mockReturnValue(new Promise<void>(() => undefined));
+    renderLogin();
+    const button = screen.getByRole("button", { name: "Google でログイン" });
+    await user.click(button);
+    expect(button).toBeDisabled();
+
+    // bfcache からではない表示（persisted が false）では変えない
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
+    });
+    expect(button).toBeDisabled();
+
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    expect(button).toBeEnabled();
+    expect(mockedStart).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops listening to pageshow after it is removed", async () => {
+    const user = userEvent.setup();
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+    mockedStart.mockReturnValue(new Promise<void>(() => undefined));
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <AuthProvider>
+          <LoginPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: "Google でログイン" }));
+    const listener = addSpy.mock.calls.find(([type]) => type === "pageshow")?.[1];
+    expect(listener).toBeTypeOf("function");
+
+    unmount();
+
+    expect(removeSpy).toHaveBeenCalledWith("pageshow", listener);
   });
 
   it.each([
