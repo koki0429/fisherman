@@ -15,6 +15,7 @@
 | 0.11 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-5 で、入れた `react-router` の版（8.5.5。§8）を書いた。jsdom の `window.location.assign` は置き換えられない（設定を変えられない項目）ため、移る処理を #41 `src/navigation.ts` の `assignLocation` に分けた（§7）。#30 `App.tsx` に、門番の下の共通の枠（`RequireAuth` → `Header` → 中身）を書いた。§4.7 の文言のうち SCR-03 の分（`welcome*`・`displayName*`・`errorInvalidInput`・`errorUnknown`）は PR-6 で足す。PR-4 の修正（版 0.10）を取り込んだ。PR-5 のレビューの指摘 5 件（Minor 5）を反映（§11 の 58〜62）: `RequireAuth` が `/api/me` を読む頻度を「共通の枠が表示されるたびに 1 回」に直し（§4.6）、SCR-12・13（`/terms`・`/privacy`）を門番の外の公開のルートにして仮のページ（#42）を足し（§4.6・§4.7・§9。本物の文は FR-042 の PR）、SCR-01 の bfcache からの復元でボタンを押せる状態に戻し、読み込み中と「接続できません」を `main` と見出しで包んでエラーのあとにボタンへフォーカスを戻すことにした（§4.6。UT-AU-107・110・124・126・127）。`HomePage` の `fetchHealth` の宿題を §10.2 P-7 に書いた |
 | 0.12 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-6 で SCR-03（`WelcomePage`）と `submitOnboarding`、§4.7 の SCR-03 の文言を入れた。PR-5 のレビューの残り（Minor 2）を反映: §4.3 に「向きを変える記号だけの名前は `required`」の注を足し、UT-AU-121 に ❤️（U+2764 U+FE0F）・「葛」+U+E0100 と、U+202E だけの値を足した。UT-AU-113 の「使えない文字」の値を、入力欄に入るタブ（`"太\t郎"`）に替えた（`type="text"` の入力欄は改行を取り除き、`"太\n郎"` は画面からは送れないため） |
 | 0.13 | 2026-12-28 | Claude（実装担当） | 未承認 | PR-6 のレビューの指摘を反映（§11 の 65〜70）: SCR-03 で 400・500・通信の失敗のあとに送信のボタンへフォーカスを戻し、失敗したときだけ文言をボタンの説明（`aria-describedby`）にした。SCR-01 のボタンと `RequireAuth` の再読み込みのボタンも同じ形にそろえた（§4.6。UT-AU-107・110・113）。PM の判断で、知らないパス（`*`）に `RequireOnboarding` を付けた（基本設計 SCR-03「済むまでほかの画面に進めない」。§4.6・UT-AU-119・124）。§4.6 の SCR-03 の 400 の文言を実装（`errorInvalidInput`）に合わせた。UT-AU-112 に、同意のチェックなしで表示名の欄で Enter を押しても送られない場合を足した。`RequireAuth` の `retried` が戻らない件（P-8）と SCR-12・13 の戻るリンク（P-9）を §10.2 に記録した |
+| 0.14 | 2026-12-28 | Claude（実装担当） | 未承認 | features.md PR-F10（FR-042）で SCR-12・13 に本文を入れ、仮のページの文言 `comingSoon` を消したのに合わせた: §2.1 #42、§4.6 のルートの表の `/terms`・`/privacy` の行と SCR-12・13 の表示の行、§4.7 の `comingSoon`、UT-AU-126 の期待値（「準備中です。」→ 見出しと本文の最初の節の見出し。`App.test.tsx` の確かめ方）を直した |
 
 - 対応要件: FR-001（Google ログイン）、FR-002（許可アドレスの制限）、FR-003（許可アドレスの管理。毎回のリクエストでの判定だけ）、FR-004（初回の同意と表示名）、FR-005（ログアウト）、NFR-002（認証の順番・Cookie・入力の検証）、NFR-005（保存しない個人情報）、HNS-043 (5)(6)
 - 対応基本設計: `docs/design/basic-design.md` 版 1.0（承認済み）の §1.3・§1.4・§3.1〜3.2・§4.1〜4.3・§5・§6・§7.2・§8・§11（U-01 = A、U-06、U-10、C-02）、`docs/decisions/ADR-0003-authentication.md`
@@ -90,7 +91,7 @@
 | 39 | `/.github/workflows/ci.yml`（リポジトリの直下からのパス） | 変 | **PR-4** で、`e2e` のジョブの `pnpm test:e2e` の前に、`.dev.vars.example` を `.dev.vars` に写す手順（`cp apps/web/.dev.vars.example apps/web/.dev.vars`）を足す（#38）。GitHub のシークレットは使わない（値はダミーで足りるため）。`quality` のジョブは変えない（Worker の UT は #35 のバインディングで動く） | ― | FR-002, NFR-F05 |
 | 40 | `worker/middleware/body-limit.ts` | 新 | 要求の本文の大きさの上限（§4.8）。Hono の `bodyLimit`（`hono/body-limit`。新しいパッケージではない）に、上限と 413 の応答を渡す。`app.ts`（§3.3 の 4）と `routes.ts`（API-001・003）で使う（PR-4） | `MAX_REQUEST_BODY_BYTES = 1024`、`limitBody` | NFR-002 |
 | 41 | `src/navigation.ts` | 新 | ほかのサイト（Google のログイン画面）に移る `window.location.assign` を 1 つの関数にする。jsdom の `location.assign` は `vi.spyOn` で置き換えられないため、`src/api.ts` の UT はこのファイルを偽物にし、このファイルの UT は同じページの中の移動（`#` だけの URL）で確かめる（PR-5） | `assignLocation(url)` | FR-001 |
-| 42 | `src/pages/LegalPages.tsx` | 新 | SCR-12 利用規約・SCR-13 プライバシーポリシーの **仮のページ**（見出しと「準備中です。」だけ。API を呼ばない公開のページ）。SCR-01 のリンク（§4.6）の行き先がないままにしないため PR-5 で置く。本物の文は FR-042 の PR で入れる（§9） | `TermsPage`、`PrivacyPage` | FR-042（仮） |
+| 42 | `src/pages/LegalPages.tsx` | 新 | SCR-12 利用規約・SCR-13 プライバシーポリシー（API を呼ばない公開のページ）。SCR-01 のリンク（§4.6）の行き先がないままにしないため、PR-5 で仮のページ（見出しと「準備中です。」だけ）として置いた。FR-042 の PR（features.md PR-F10・§2.1 #58）で、本文（`src/i18n/legal.ts`。features.md §4.9）を表示する形に置き換えた | `TermsPage`、`PrivacyPage` | FR-042 |
 
 - テストのファイル（`*.test.ts`・`*.test.tsx`）は、上の各ファイルの隣に置く（既存のやり方と同じ）。
 - 運営者の判定のミドルウェア（基本設計 §4.2 の ⑤）は、運営者の API（FR-030〜032）の PR で `worker/middleware/admin.ts` として作る。判定に使う `isAdminEmail` は本書の範囲で作る（API-010 の「運営者か」に使うため）。
@@ -423,8 +424,8 @@ sequenceDiagram
 |---|---|---|
 | `/login` | SCR-01 | なし（公開）。表示のときに `refresh()` を呼び、ログイン済み（`/api/me` が 200）なら `/` に移る |
 | `/not-invited` | SCR-02 | なし（公開）。API を呼ばない（`refresh()` も呼ばない） |
-| `/terms` | SCR-12（PR-5 では仮のページ。#42） | なし（公開）。`RequireAuth` の外に置く。API を呼ばない（`refresh()` も呼ばない）。ログインしていない人も SCR-01 のリンクから読める |
-| `/privacy` | SCR-13（PR-5 では仮のページ。#42） | なし（公開）。`/terms` と同じ |
+| `/terms` | SCR-12（#42。本文は features.md PR-F10） | なし（公開）。`RequireAuth` の外に置く。API を呼ばない（`refresh()` も呼ばない）。ログインしていない人も SCR-01 のリンクから読める |
+| `/privacy` | SCR-13（#42。本文は features.md PR-F10） | なし（公開）。`/terms` と同じ |
 | `/welcome` | SCR-03 | `RequireAuth`（ログインなし → `/login`）。同意済みなら `/` に移る |
 | `/` | SCR-04（仮） | `RequireAuth` + `RequireOnboarding`（同意前 → `/welcome`） |
 | `*`（知らないパス） | 文言 `notFound`（§4.7）だけを出す。画面の ID はない。部品は `src/App.tsx` の中に置く（§2.1 #30。PR-5） | `RequireAuth` + `RequireOnboarding`（ログインなし → `/login`、同意前 → `/welcome`）。基本設計 SCR-03 の「済むまでほかの画面に進めない」に合わせ、同意前の人には知らないパスでも文言を出さず SCR-03 に移す（PR-6 の PM の判断。PR-5 では `/welcome` のルートがなく、付けると同意前の人が `/welcome` → `*` → `/welcome` と移り続けるため、`RequireAuth` だけにしていた） |
@@ -439,7 +440,7 @@ sequenceDiagram
 | SCR-01 ログイン | アプリ名、「Google でログイン」のボタン、利用規約（`/terms`）とプライバシーポリシー（`/privacy`）へのリンク。データは 1 件も出さない | ボタン → `startGoogleSignIn()`。押したあとは、終わるまでボタンを押せなくする。応答の `url` の送り先（`origin`）が `https://accounts.google.com` でなければ移らず、エラーを出す（よそのサイトに移されないように）。失敗したら「ログインを始められませんでした」を出し、押せる状態に戻ったボタンにフォーカスを戻す。失敗したときだけ、この文言（`id` を付ける）をボタンの説明（`aria-describedby`）にする（PR-6）。Google の画面からブラウザの戻るボタンで戻り、ページが bfcache から復元されたとき（`pageshow` の `event.persisted` が true）は、ボタンを押せる状態に戻す（押せないまま残らないように） |
 | SCR-02 招待されていません | 「招待されていません」と「招待されたメールアドレスの Google アカウントでログインしてください。うまくいかないときは、時間をおいてもう一度お試しください。」。ログイン画面へのリンク | URL の `error` の値は表示しない（Better Auth の内部の理由を見せない。許可していない理由も区別しない） |
 | SCR-03 はじめての設定 | 説明、利用規約・プライバシーポリシーへのリンク（新しいタブ、`rel="noopener noreferrer"`。入力中の表示名を失わないように）、「利用規約とプライバシーポリシーに同意します」のチェック、表示名の入力（「1〜20 文字。投稿に表示されます。Google の名前は使いません」）、「はじめる」のボタン | チェックが入るまでボタンを押せない。押したら `validateDisplayName` で確かめ、だめなら理由（必須・使えない文字・20 文字まで・長すぎる文字）を入力欄の下に出す。成功したら `refresh()` → `/`。400 → 送信のボタンの下に `errorInvalidInput`（「入力の内容を確かめて、もう一度お試しください。」。入力欄の規則の文言ではなく、入力欄の `aria-invalid` も付けない）、409 → `refresh()` → `/`、401・`onboarding_required` → `handleApiError`、そのほか（500・通信の失敗など）→ `errorUnknown`。400 とそのほかの失敗のあとは、押せる状態に戻ったボタンにフォーカスを戻し、失敗したときだけ文言（`id` を付ける）をボタンの説明（`aria-describedby`）にする（送っている間はボタンを押せなくするため。PR-6）。同意のチェックがない間は、表示名の欄で Enter を押しても送られない（押せないボタンしかないため） |
-| SCR-12 利用規約・SCR-13 プライバシーポリシー（PR-5 の仮のページ） | 見出し（`termsTitle`・`privacyTitle`）と「準備中です。」（`comingSoon`）だけ。本物の文は FR-042 の PR で入れる（§9 の注） | なし |
+| SCR-12 利用規約・SCR-13 プライバシーポリシー | 見出し（`termsTitle`・`privacyTitle`）と本文（制定日、各節の見出しと段落、ログイン画面に戻るリンク。features.md §4.7.2・§4.9。PR-F10 で仮のページの「準備中です。」を置き換えた） | なし |
 | SCR-15 ヘッダー（この範囲） | アプリ名、「ログアウト」のボタン | §3.5 |
 
 - 入力欄の `maxLength` は使わない（ブラウザは見た目の文字ではなく UTF-16 の単位で数えるため、規則と食い違う）。
@@ -447,7 +448,7 @@ sequenceDiagram
 
 ### 4.7 足す文言（`src/i18n/messages.ts`。日本語だけ。§1.4 #3 の変更のあと）
 
-`loginTitle`、`loginWithGoogle`、`loginStartFailed`、`termsLink`、`privacyLink`、`notInvitedTitle`、`notInvitedBody`、`backToLogin`、`welcomeTitle`、`welcomeLead`、`agreeTerms`、`displayNameLabel`、`displayNameHelp`、`displayNameRequired`、`displayNameInvalidChar`（「改行や、文字の向きを変える記号などは使えません」）、`displayNameTooLong`、`displayNameTooManyBytes`、`welcomeSubmit`、`logout`、`logoutFailed`、`loading`、`connectionError`、`retry`、`errorInvalidInput`、`errorUnknown`、`notFound`（「ページが見つかりません」。知らないパスで出す。§4.6。PR-5）、`termsTitle`（「利用規約」）・`privacyTitle`（「プライバシーポリシー」）・`comingSoon`（「準備中です。」）（SCR-12・13 の仮のページ。§4.6。PR-5）。
+`loginTitle`、`loginWithGoogle`、`loginStartFailed`、`termsLink`、`privacyLink`、`notInvitedTitle`、`notInvitedBody`、`backToLogin`、`welcomeTitle`、`welcomeLead`、`agreeTerms`、`displayNameLabel`、`displayNameHelp`、`displayNameRequired`、`displayNameInvalidChar`（「改行や、文字の向きを変える記号などは使えません」）、`displayNameTooLong`、`displayNameTooManyBytes`、`welcomeSubmit`、`logout`、`logoutFailed`、`loading`、`connectionError`、`retry`、`errorInvalidInput`、`errorUnknown`、`notFound`（「ページが見つかりません」。知らないパスで出す。§4.6。PR-5）、`termsTitle`（「利用規約」）・`privacyTitle`（「プライバシーポリシー」）（SCR-12・13 の見出し。§4.6。PR-5。PR-5 で足した仮のページの文言 `comingSoon`（「準備中です。」）は、features.md PR-F10 で使わなくなったので消した。本文の文言は features.md §4.8・§4.9）。
 
 ### 4.8 要求の本文の大きさの上限（`worker/middleware/body-limit.ts`。PR-4。§9 の注）
 
@@ -585,7 +586,7 @@ sequenceDiagram
 | UT-AU-117 | SCR-15 | 異常・境界 | `signOut` が 通信の失敗／500／401／400（セッション切れなど 4xx） | 通信の失敗・500: 「ログアウトできませんでした」。ログインの状態は残り、画面は移らない／401・400: 成功と同じく、ログインの状態とデータが消え、`/login` に移る（`replace`）。§3.5 の 3・4 | FR-005 |
 | UT-AU-118 | 戻るボタン | 正常 | `MemoryRouter` を `initialEntries: ["/", "/"]`・`initialIndex: 1` で開く（戻り先の `/` を先に積む。ログアウトの `navigate("/login", { replace: true })` は今の `/` を置き換えるので、`/` だけの履歴では戻って `/` にならないため）。最初の `/api/me` は 200 の同意済み → ログアウト（今の項目が `/login` に置き換わる）→ `navigate(-1)` で履歴を戻って `/`（このときの `/api/me` は 401） | `/login` に移り、前の画面のデータ（仮の画面の表示）が出ない | FR-005 |
 | UT-AU-124 | `App`・`main.tsx` | 正常・異常 | PR-5 の時点のルート（`/login`・`/not-invited`・`/`）／知らないパス／`main.tsx` の描画（既存の `main.test.tsx` を改める。§2.1 #31: `./api` の `fetchMe` を 401 の `ApiError` を投げる偽物にする）／`#root` がない（既存の UT を残す） | それぞれの画面・門番。知らないパスは `RequireAuth` の下で文言 `notFound`（§4.7。ログインなしなら `/login`。PR-6 から、同意前なら `/welcome`。UT-AU-119）。`main.tsx` は `BrowserRouter` の下に `App` を描き、`#root` に SCR-01（「Google でログイン」）が出る／`Root element #root was not found` の例外 | FR-001, FR-002, FR-005 |
-| UT-AU-126 | `App`（SCR-12・13） | 正常 | ログインしていない状態で `/terms`・`/privacy` を開く／SCR-01 の「利用規約」のリンクを押す | 見出しと「準備中です。」が `main` に出る。`fetch` が 1 回も呼ばれず、`/login` に移らず、ヘッダー（ログアウト）が出ない／`/terms` に移る | FR-042（仮） |
+| UT-AU-126 | `App`（SCR-12・13） | 正常 | ログインしていない状態で `/terms`・`/privacy` を開く／SCR-01 の「利用規約」のリンクを押す | 見出し（h1）と本文の最初の節の見出し（h2。「1. この規約について」・「1. 取得する情報」）が出て、`main` がある（本文のすべては features.md の UT-FT-150）。`fetch` が 1 回も呼ばれず、`/login` に移らず、ヘッダー（ログアウト）が出ない／`/terms` に移る | FR-042 |
 | UT-AU-127 | SCR-01 | 正常・境界 | ボタンを押して押せなくなったあと、`pageshow` を `persisted: false`／`persisted: true` で起こす。画面を外す | `false` では押せないまま、`true` で押せる状態に戻る（`startGoogleSignIn` は 1 回のまま）／外すと `pageshow` の受け取りをやめる（`removeEventListener` に同じ関数） | FR-001 |
 | UT-AU-125 | `AuthProvider` | 正常・異常 | `AuthProvider` だけを描いて `useAuth()` を読む部品を置く／`refresh()` で `/api/me` が 200 同意前・200 同意済み・401・500・通信の失敗／メンバーの状態で `clear()` | 描いただけでは `fetch` が呼ばれず、状態は「未確認」／それぞれ「同意前」「メンバー」「ログインなし」「接続できない」「接続できない」（読んでいる間は「読み込み中」）／「ログインなし」になり、持っているデータ（`displayName` など）が消える | FR-002, FR-005 |
 | UT-AU-119 | `App` | 正常 | PR-6 で `/welcome` を足したあとの、ルートの表（§4.6）のすべてのパス | それぞれの画面・門番（`/welcome` は `RequireAuth` の下の SCR-03） | FR-001〜005 |
