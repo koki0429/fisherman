@@ -6,6 +6,8 @@ import { ApiError, deleteCatch } from "../api";
 import { useAuth } from "../auth/AuthProvider";
 import { confirmAction } from "../dialogs";
 import { t, type MessageKey } from "../i18n";
+import { ReportDialog } from "./ReportDialog";
+import { VisibilityToggle } from "./VisibilityToggle";
 
 interface CatchCardProps {
   item: CatchItem;
@@ -20,9 +22,12 @@ const bodyStyle = { whiteSpace: "pre-wrap" } as const;
 
 // 釣果 1 件の表示（詳細設計 features.md §2.1 #35・§4.7.2。SCR-04 と SCR-07 で使う）。
 // 自分の投稿には「削除」を出す（§3.4）。削除して一覧から消えたとき、フォーカスは一覧の側（onRemoved を
-// 受けた画面）が移す（ボタンがカードごと消えるため）。通報と運営者の非表示の切り替えは F9 で足す
+// 受けた画面）が移す（ボタンがカードごと消えるため）。他人の投稿には「通報」（SCR-10。F9）。
+// 運営者には「非表示にする／表示に戻す」（釣果そのものの hidden で切り替える）と、「非表示」「釣り場が非表示」の印（F9）
 export function CatchCard({ item, onRemoved }: CatchCardProps) {
   const { handleApiError } = useAuth();
+  // 釣果そのものが非表示か（運営者が切り替えたら変える。運営者以外には常に false）
+  const [hidden, setHidden] = useState(item.hidden);
   const [pending, setPending] = useState(false);
   // カードが残るときの失敗（403・そのほか）の文言
   const [error, setError] = useState<MessageKey | null>(null);
@@ -64,6 +69,8 @@ export function CatchCard({ item, onRemoved }: CatchCardProps) {
       <h2>
         <Link to={`/spots/${item.spot.id}`}>{item.spot.name}</Link>
       </h2>
+      {hidden && <p>{t("hiddenBadge")}</p>}
+      {item.spotHidden && <p>{t("spotHiddenBadge")}</p>}
       <p>{item.authorName ?? t("deletedMember")}</p>
       <dl>
         <dt>{t("catchCaughtOnLabel")}</dt>
@@ -109,6 +116,13 @@ export function CatchCard({ item, onRemoved }: CatchCardProps) {
           {t(error)}
         </p>
       )}
+      {!item.isMine && <ReportDialog targetType="catch" targetId={item.id} />}
+      <VisibilityToggle
+        targetType="catch"
+        targetId={item.id}
+        hidden={hidden}
+        onChange={setHidden}
+      />
     </article>
   );
 }

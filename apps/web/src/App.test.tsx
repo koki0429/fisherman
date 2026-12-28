@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatchItem } from "../shared/api";
-import { fetchCatches, fetchSpot, fetchSpotChanges, fetchSpots } from "./api";
+import { fetchAdminReports, fetchCatches, fetchSpot, fetchSpotChanges, fetchSpots } from "./api";
 import { App } from "./App";
 
 // UT-AU-111・118・119・124・126（ルートの表）。詳細設計 auth.md §4.6・§6.2
@@ -17,6 +17,7 @@ vi.mock("./api", async (importOriginal) => ({
   fetchSpots: vi.fn(),
   fetchSpot: vi.fn(),
   fetchSpotChanges: vi.fn(),
+  fetchAdminReports: vi.fn(),
 }));
 
 const catchItem: CatchItem = {
@@ -67,10 +68,14 @@ beforeEach(() => {
     },
   });
   vi.mocked(fetchSpotChanges).mockResolvedValue({ status: "ok", changes: [], nextCursor: null });
+  vi.mocked(fetchAdminReports)
+    .mockReset()
+    .mockResolvedValue({ status: "ok", reports: [], nextCursor: null });
 });
 
 const memberMe = { status: "ok", displayName: "太郎", onboarded: true, isAdmin: false };
 const onboardingMe = { status: "ok", displayName: null, onboarded: false, isAdmin: false };
+const adminMe = { status: "ok", displayName: "運営", onboarded: true, isAdmin: true };
 const unauthorized = () =>
   Response.json({ status: "error", code: "unauthorized" }, { status: 401 });
 
@@ -350,6 +355,7 @@ describe("UT-AU-119: every path of the route table", () => {
     | "spotNew"
     | "spotDetail"
     | "spotEdit"
+    | "adminReports"
     | "notFound";
 
   // それぞれの画面が出たことを確かめる目印
@@ -364,6 +370,7 @@ describe("UT-AU-119: every path of the route table", () => {
     spotNew: () => screen.findByRole("heading", { level: 1, name: "釣り場の登録" }),
     spotDetail: () => screen.findByRole("heading", { level: 1, name: "Moalboal の桟橋" }),
     spotEdit: () => screen.findByRole("group", { name: "料金" }),
+    adminReports: () => screen.findByRole("heading", { level: 1, name: "通報の一覧" }),
     notFound: () => screen.findByRole("heading", { name: "ページが見つかりません" }),
   };
 
@@ -371,6 +378,7 @@ describe("UT-AU-119: every path of the route table", () => {
     signedOut: unauthorized,
     onboarding: () => Response.json(onboardingMe),
     member: () => Response.json(memberMe),
+    admin: () => Response.json(adminMe),
   };
 
   it.each<[string, keyof typeof states, Screen, string]>([
@@ -408,6 +416,12 @@ describe("UT-AU-119: every path of the route table", () => {
     [`/spots/${spotId}/edit`, "member", "spotEdit", `/spots/${spotId}/edit`],
     [`/spots/${spotId}/edit/extra`, "onboarding", "welcome", "/welcome"],
     [`/spots/${spotId}/edit/extra`, "member", "notFound", `/spots/${spotId}/edit/extra`],
+    // UT-FT-115: F9 の分（/admin/reports。運営者だけ。運営者でなければ知らないパスと同じ文言）
+    ["/admin/reports", "signedOut", "login", "/login"],
+    ["/admin/reports", "onboarding", "welcome", "/welcome"],
+    ["/admin/reports", "member", "notFound", "/admin/reports"],
+    ["/admin/reports", "admin", "adminReports", "/admin/reports"],
+    ["/admin/reports/extra", "admin", "notFound", "/admin/reports/extra"],
   ])("%s while %s shows %s at %s", async (path, state, expected, finalPath) => {
     stubApi([states[state]]);
 
@@ -415,5 +429,28 @@ describe("UT-AU-119: every path of the route table", () => {
 
     expect(await markers[expected]()).toBeInTheDocument();
     expect(pathOf()).toBe(finalPath);
+  });
+});
+
+describe("UT-FT-115・143: /admin/reports の門番（RequireAdmin）", () => {
+  it("メンバー（運営者でない）には知らないパスと同じ文言だけを出し、API-060 を呼ばない", async () => {
+    stubApi([() => Response.json(memberMe)]);
+
+    renderApp(["/admin/reports"]);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "ページが見つかりません" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "通報の一覧" })).not.toBeInTheDocument();
+    expect(vi.mocked(fetchAdminReports)).not.toHaveBeenCalled();
+  });
+
+  it("運営者には SCR-14 を出し、API-060 を 1 ページ目から読む", async () => {
+    stubApi([() => Response.json(adminMe)]);
+
+    renderApp(["/admin/reports"]);
+
+    expect(await screen.findByText("通報はありません。")).toBeInTheDocument();
+    expect(vi.mocked(fetchAdminReports)).toHaveBeenCalledExactlyOnceWith(null);
   });
 });

@@ -8,7 +8,9 @@ import { ApiError, fetchCatches, fetchSpot, fetchSpotChanges } from "../api";
 import { useAuth } from "../auth/AuthProvider";
 import { CatchCard } from "../components/CatchCard";
 import { LoadMore } from "../components/LoadMore";
+import { ReportDialog } from "../components/ReportDialog";
 import { SpotInfoView } from "../components/SpotInfoView";
+import { VisibilityToggle } from "../components/VisibilityToggle";
 import { usePagedList } from "../hooks/usePagedList";
 import { t, type MessageKey } from "../i18n";
 import {
@@ -64,8 +66,9 @@ function sortChanges(items: SpotChangeItem[]): SpotChangeItem[] {
 // 変更の備考などの複数の値を折り返す
 const changeStyle = { overflowWrap: "anywhere" } as const;
 
-// この釣り場の釣果（API-020 の spotId。20 件ずつ）
-function SpotCatches({ spotId }: { spotId: string }) {
+// この釣り場の釣果（API-020 の spotId。20 件ずつ）。spotHidden は今の釣り場の非表示（運営者がこの画面で
+// 切り替えたら、読み終えた釣果の「釣り場が非表示」の印もそろえる。運営者以外には常に false）
+function SpotCatches({ spotId, spotHidden }: { spotId: string; spotHidden: boolean }) {
   const list = usePagedList<CatchItem>(async (cursor) => {
     const response = await fetchCatches({ cursor, spotId });
     return { items: response.catches, nextCursor: response.nextCursor };
@@ -94,7 +97,7 @@ function SpotCatches({ spotId }: { spotId: string }) {
       </p>
       {!list.hasMore && list.items.length === 0 && <p>{t("timelineEmpty")}</p>}
       {list.items.map((item) => (
-        <CatchCard key={item.id} item={item} onRemoved={removed} />
+        <CatchCard key={item.id} item={{ ...item, spotHidden }} onRemoved={removed} />
       ))}
       <LoadMore status={list.status} hasMore={list.hasMore} onLoadMore={list.loadMore} />
     </section>
@@ -208,6 +211,16 @@ function SpotDetail({ id }: { id: string }) {
     <>
       <h1 style={changeStyle}>{spot.name}</h1>
       {spot.hidden && <p>{t("hiddenBadge")}</p>}
+      {/* 通報（SCR-10）と、運営者の非表示の切り替え（F9） */}
+      <ReportDialog targetType="spot" targetId={spot.id} />
+      <VisibilityToggle
+        targetType="spot"
+        targetId={spot.id}
+        hidden={spot.hidden}
+        onChange={(hidden) => {
+          setState({ status: "ready", spot: { ...spot, hidden } });
+        }}
+      />
       <p role="status">{noChange && !marked && <span>{t("spotNoChangeSaved")}</span>}</p>
       {/* FR-025: すべての釣り場の詳細に出す */}
       <p role="note">{t("spotDisclaimer")}</p>
@@ -231,7 +244,7 @@ function SpotDetail({ id }: { id: string }) {
           {t("spotPostCatch")}
         </Link>
       </p>
-      <SpotCatches spotId={spot.id} />
+      <SpotCatches spotId={spot.id} spotHidden={spot.hidden} />
       <SpotChanges spotId={spot.id} />
     </>
   );

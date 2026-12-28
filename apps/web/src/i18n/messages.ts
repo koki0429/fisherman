@@ -190,6 +190,10 @@ export const ja = {
   adminUnhide: "表示に戻す",
   adminReporter: "通報したメンバー",
   adminReportedAt: "通報の日時",
+  // SCR-14 のメモの見出し（F9 で足した。reportMemoLabel の「（任意）」は入力欄のための文言のため。§11 の 35）
+  adminReportMemo: "メモ",
+  // SCR-14 の釣果の投稿者の見出し（F9 で足した。§11 の 35）
+  adminCatchAuthor: "投稿したメンバー",
   reportStatusOpen: "未対応",
   // 規約（F10）
   legalEnactedOn: "制定日",
