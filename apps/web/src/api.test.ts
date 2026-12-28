@@ -115,6 +115,17 @@ describe("fetchMe", () => {
     expect(error).toMatchObject({ status: 500, code: "unknown" });
   });
 
+  // UT-FT-109（features.md §4.5。U-12 の変更履歴の行数の上限）
+  it("keeps the code rate_limited for 429 (not unknown)", async () => {
+    stubFetch(jsonResponse({ status: "error", code: "rate_limited" }, 429));
+
+    const error = await fetchMe().catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toEqual(new ApiError(429, "rate_limited"));
+    expect(error).toMatchObject({ status: 429, code: "rate_limited" });
+  });
+
   it("passes a network failure through as it is", async () => {
     const failure = new TypeError("Failed to fetch");
     stubFetch(failure);
