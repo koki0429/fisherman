@@ -24,7 +24,7 @@
     "react-router": "8.5.5"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.72.3",
+    "@cloudflare/vite-plugin": "^2.2.3",
     "@cloudflare/vitest-plugin": "^1.13.2",
     "@cloudflare/workers-types": "^5.20261217.1",
     "@playwright/test": "^1.66.1",
