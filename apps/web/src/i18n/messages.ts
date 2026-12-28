@@ -37,10 +37,9 @@ export const ja = {
   connectionError: "接続できません。もう一度お試しください。",
   retry: "再読み込み",
   notFound: "ページが見つかりません",
-  // 利用規約・プライバシーポリシーの仮のページ（SCR-12・13。本物の文は FR-042 の PR で入れる。auth.md §4.6）
+  // 利用規約・プライバシーポリシーの見出し（SCR-12・13。本文は src/i18n/legal.ts。features.md §4.9）
   termsTitle: "利用規約",
   privacyTitle: "プライバシーポリシー",
-  comingSoon: "準備中です。",
   // ---- 釣り場・釣果・通報（詳細設計 features.md §4.8。F2 でまとめて足す）----
   // メニュー
   navLabel: "メニュー",

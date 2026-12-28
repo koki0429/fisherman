@@ -95,17 +95,17 @@ describe("App routes", () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
-  // UT-AU-126: SCR-12・13 は公開の仮のページ。門番の外なので、API を呼ばずに出る
+  // UT-AU-126: SCR-12・13 は公開のページ。門番の外なので、API を呼ばずに出る（本文は features.md §4.9。UT-FT-150）
   it.each([
-    ["/terms", "利用規約"],
-    ["/privacy", "プライバシーポリシー"],
-  ])("shows the public placeholder page at %s without calling any API", (path, title) => {
+    ["/terms", "利用規約", "1. この規約について"],
+    ["/privacy", "プライバシーポリシー", "1. 取得する情報"],
+  ])("shows the public page at %s without calling any API", (path, title, firstSection) => {
     const fetchFn = stubApi([unauthorized]);
 
     renderApp([path]);
 
     expect(screen.getByRole("heading", { level: 1, name: title })).toBeInTheDocument();
-    expect(screen.getByText("準備中です。")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: firstSection })).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
     expect(pathOf()).toBe(path);
     expect(screen.queryByRole("button", { name: "ログアウト" })).not.toBeInTheDocument();
