@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { useEffect } from "react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -22,6 +22,8 @@ vi.mock("../api", async (importOriginal) => ({
 
 const mockedSignOut = vi.mocked(signOut);
 const memberMe = { status: "ok", displayName: "太郎", onboarded: true, isAdmin: false };
+const adminMe = { ...memberMe, isAdmin: true };
+const onboardingMe = { status: "ok", displayName: null, onboarded: false, isAdmin: false };
 
 let navigate!: NavigateFunction;
 
@@ -42,8 +44,8 @@ function Probe() {
   );
 }
 
-async function renderAsMember() {
-  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json(memberMe)));
+async function renderWithMe(me: object = memberMe) {
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json(me)));
   let refresh!: () => Promise<void>;
   function Refresher() {
     const refreshFn = useAuth().refresh;
@@ -60,12 +62,12 @@ async function renderAsMember() {
         <Routes>
           <Route path="/" element={<Header />} />
           <Route path="/login" element={<p>login page</p>} />
+          <Route path="/catches/new" element={<p>catch new page</p>} />
         </Routes>
       </AuthProvider>
     </MemoryRouter>,
   );
   await act(() => refresh());
-  expect(screen.getByTestId("state")).toHaveTextContent("太郎");
 }
 
 afterEach(() => {
@@ -73,9 +75,15 @@ afterEach(() => {
   mockedSignOut.mockReset();
 });
 
+// 同意済みのメンバーとして描く（ログアウトの UT。auth.md）
+async function renderMember() {
+  await renderWithMe();
+  expect(screen.getByTestId("state")).toHaveTextContent("太郎");
+}
+
 describe("Header", () => {
   it("shows the app name and the logout button", async () => {
-    await renderAsMember();
+    await renderMember();
 
     expect(screen.getByText("fisherman")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "ログアウト" })).toBeEnabled();
@@ -85,7 +93,7 @@ describe("Header", () => {
   it("clears the state and replaces the page with /login after signing out", async () => {
     const user = userEvent.setup();
     mockedSignOut.mockResolvedValue(undefined);
-    await renderAsMember();
+    await renderMember();
 
     await user.click(screen.getByRole("button", { name: "ログアウト" }));
 
@@ -109,7 +117,7 @@ describe("Header", () => {
   ])("treats %s as signed out", async (_name, error) => {
     const user = userEvent.setup();
     mockedSignOut.mockRejectedValue(error);
-    await renderAsMember();
+    await renderMember();
 
     await user.click(screen.getByRole("button", { name: "ログアウト" }));
 
@@ -129,7 +137,7 @@ describe("Header", () => {
         fail = reject;
       }),
     );
-    await renderAsMember();
+    await renderMember();
     const button = screen.getByRole("button", { name: "ログアウト" });
 
     await user.click(button);
@@ -151,5 +159,58 @@ describe("Header", () => {
     await user.click(button);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(mockedSignOut).toHaveBeenCalledTimes(2);
+  });
+});
+
+// UT-FT-114: SCR-15 のメニュー（詳細設計 features.md §4.7.2）
+describe("UT-FT-114: Header のメニュー", () => {
+  function menuLinks() {
+    const nav = screen.getByRole("navigation", { name: "メニュー" });
+    return within(nav)
+      .getAllByRole("link")
+      .map((link) => [link.textContent, link.getAttribute("href")]);
+  }
+
+  it("メンバーには 3 つのメニューを出し、通報の一覧は出さない", async () => {
+    await renderMember();
+
+    expect(menuLinks()).toEqual([
+      ["タイムライン", "/"],
+      ["地図", "/map"],
+      ["釣果を投稿", "/catches/new"],
+    ]);
+    expect(screen.queryByRole("link", { name: "通報の一覧" })).not.toBeInTheDocument();
+  });
+
+  it("運営者には通報の一覧も出す", async () => {
+    await renderWithMe(adminMe);
+
+    expect(menuLinks()).toEqual([
+      ["タイムライン", "/"],
+      ["地図", "/map"],
+      ["釣果を投稿", "/catches/new"],
+      ["通報の一覧", "/admin/reports"],
+    ]);
+  });
+
+  it("同意前はメニューを出さない（ログアウトは出す）", async () => {
+    await renderWithMe(onboardingMe);
+
+    expect(screen.getByTestId("state")).toHaveTextContent('"status":"onboarding"');
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ログアウト" })).toBeEnabled();
+  });
+
+  it("メニューは画面を読み直さずに移る", async () => {
+    const user = userEvent.setup();
+    await renderMember();
+    const fetchFn = vi.mocked(fetch);
+    const callsBefore = fetchFn.mock.calls.length;
+
+    await user.click(screen.getByRole("link", { name: "釣果を投稿" }));
+
+    expect(await screen.findByText("catch new page")).toBeInTheDocument();
+    expect(screen.getByTestId("path")).toHaveTextContent("/catches/new");
+    expect(fetchFn.mock.calls.length).toBe(callsBefore);
   });
 });

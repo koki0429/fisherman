@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { ApiError, signOut } from "../api";
 import { useAuth } from "../auth/AuthProvider";
 import { t } from "../i18n";
 
-// SCR-15 共通のヘッダー（詳細設計 auth.md §2.1 #29・§3.5）。この範囲ではアプリ名とログアウトだけ
+// SCR-15 共通のヘッダー（詳細設計 auth.md §2.1 #29・§3.5、features.md §2.1 #39・§4.7.2）。
+// アプリ名、メニュー（同意済みのメンバーだけ。同意前はどの画面も /welcome に移るので出さない）、ログアウト。
+// 運営者（/api/me の isAdmin）には「通報の一覧」も出す
 export function Header() {
-  const { clear } = useAuth();
+  const { state, clear } = useAuth();
   const navigate = useNavigate();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -38,6 +40,26 @@ export function Header() {
   return (
     <header>
       <span>{t("appTitle")}</span>{" "}
+      {state.status === "member" && (
+        <nav aria-label={t("navLabel")}>
+          <ul>
+            <li>
+              <Link to="/">{t("navTimeline")}</Link>
+            </li>
+            <li>
+              <Link to="/map">{t("navMap")}</Link>
+            </li>
+            <li>
+              <Link to="/catches/new">{t("navPostCatch")}</Link>
+            </li>
+            {state.me.isAdmin && (
+              <li>
+                <Link to="/admin/reports">{t("navAdminReports")}</Link>
+              </li>
+            )}
+          </ul>
+        </nav>
+      )}
       <button type="button" disabled={pending} onClick={logout}>
         {t("logout")}
       </button>

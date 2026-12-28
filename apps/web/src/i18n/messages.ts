@@ -2,11 +2,6 @@
 // 言語を足すときは、`Messages` 型の辞書をここに足し、index.ts の locales と dictionaries に登録する（型で漏れを検出する）。
 export const ja = {
   appTitle: "fisherman",
-  tagline: "近くの釣りスポットと釣果を、タイムラインと地図で。",
-  healthLabel: "API の状態:",
-  healthLoading: "確認中…",
-  healthOk: "正常",
-  healthError: "利用できません",
   // ログイン・ログアウト（詳細設計 auth.md §4.7）
   loginTitle: "ログイン",
   loginWithGoogle: "Google でログイン",
@@ -126,6 +121,14 @@ export const ja = {
   spotPositionLabel: "位置（緯度・経度）",
   spotNewNoPosition: "地図で位置を選んでから登録してください。",
   spotNewSubmit: "登録する",
+  // SCR-08 の位置の入力欄（地図の画面（F7）がなくても登録できるように。features.md §4.7.2・§11 の 34）
+  spotLatLabel: "緯度",
+  spotLngLabel: "経度",
+  spotPositionHelp:
+    "地図で選んだ位置が入ります。直接入力するときは、数で入力してください（例: 緯度 10.3157、経度 123.8854）。",
+  fieldInvalidLat: "緯度は −90〜90 の数で入力してください。",
+  fieldInvalidLng: "経度は −180〜180 の数で入力してください。",
+  sourcePlaceholder: "情報源を選んでください",
   spotEditTitle: "釣り場の情報の編集",
   spotEditSubmit: "保存する",
   spotNoChangeSaved: "変更はありません。",
@@ -139,6 +142,7 @@ export const ja = {
   mapLegend: "凡例",
   mapPickTitle: "この場所に釣り場を登録しますか？",
   mapPickConfirm: "ここに登録する",
+  mapLicense: "地図の部品（MapLibre）のライセンス",
   spotListTitle: "釣り場の一覧",
   spotListEmpty: "まだ釣り場がありません。",
   backToMap: "地図に戻る",
@@ -161,6 +165,10 @@ export const ja = {
   catchPostedAt: "投稿",
   // 通報（F9 で使う）
   reportButton: "通報",
+  // 「通報」のボタンの説明（aria-describedby。釣り場と釣果の「通報」が並ぶ画面で、何を通報するかを読み上げる。
+  // F9 のレビューで足した。§11 の 36）
+  reportSpotHelp: "この釣り場を通報します。",
+  reportCatchHelp: "この釣果を通報します。",
   reportTitle: "通報する",
   reportReasonLabel: "理由",
   reasonIllegal: "違法の疑い",
@@ -186,6 +194,10 @@ export const ja = {
   adminUnhide: "表示に戻す",
   adminReporter: "通報したメンバー",
   adminReportedAt: "通報の日時",
+  // SCR-14 のメモの見出し（F9 で足した。reportMemoLabel の「（任意）」は入力欄のための文言のため。§11 の 35）
+  adminReportMemo: "メモ",
+  // SCR-14 の釣果の投稿者の見出し（F9 で足した。§11 の 35）
+  adminCatchAuthor: "投稿したメンバー",
   reportStatusOpen: "未対応",
   // 規約（F10）
   legalEnactedOn: "制定日",

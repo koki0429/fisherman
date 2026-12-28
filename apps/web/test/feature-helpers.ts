@@ -122,3 +122,70 @@ export async function userIdOf(email: string): Promise<string> {
   }
   return row.id;
 }
+
+// ---- F3 で足したもの（変更履歴の行数の上限と、batch の確かめ。§2.1 #25・§6.1 UT-FT-019・032・036〜038）----
+
+// 今日などの回数（rate_limit の spot_change_rows の行）を直接入れる。行があれば count を置き換える
+export async function setRateLimit(userId: string, day: string, count: number): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO rate_limit (user_id, action, day, count) VALUES (?, 'spot_change_rows', ?, ?)
+     ON CONFLICT (user_id, action, day) DO UPDATE SET count = excluded.count`,
+  )
+    .bind(userId, day, count)
+    .run();
+}
+
+// 回数を読む（行がなければ null）
+export async function rateLimitCount(userId: string, day: string): Promise<number | null> {
+  const row = await env.DB.prepare(
+    "SELECT count FROM rate_limit WHERE user_id = ? AND action = 'spot_change_rows' AND day = ?",
+  )
+    .bind(userId, day)
+    .first<{ count: number }>();
+  return row?.count ?? null;
+}
+
+export type TriggerTable = "spot" | "spot_change" | "rate_limit";
+export type TriggerEvent = "INSERT" | "UPDATE";
+
+// テストの間だけ、table の event の前に RAISE(ABORT) で失敗するトリガーを作り、終わったら消す。
+// batch が D1 に送られてから、D1 の中で失敗させるため（failingDb は prepare で投げ、batch が送られない。C-F05）
+export async function withAbortTrigger<T>(
+  table: TriggerTable,
+  event: TriggerEvent,
+  fn: () => T | Promise<T>,
+): Promise<T> {
+  await env.DB.prepare(
+    `CREATE TRIGGER test_abort BEFORE ${event} ON ${table} BEGIN SELECT RAISE(ABORT, 'test abort'); END`,
+  ).run();
+  try {
+    return await fn();
+  } finally {
+    await env.DB.prepare("DROP TRIGGER IF EXISTS test_abort").run();
+  }
+}
+
+// batch が呼ばれたら、先に hook を実行してから本物の batch を呼ぶ D1 の偽物。
+// hook は最初の batch で 1 回だけ呼び、2 回目からの batch はそのまま本物を呼ぶ。
+// hook の中で別の要求（要求 2）を送るときは、この偽物ではなく本物の D1（env）で送る
+// （偽物で送ると、要求 2 の batch でも hook が動いてしまうため）
+export function beforeBatchDb(db: D1Database, hook: () => Promise<void>): D1Database {
+  let called = false;
+  return new Proxy(db, {
+    get(target, property, receiver) {
+      if (property === "batch") {
+        return async (statements: D1PreparedStatement[]) => {
+          if (!called) {
+            called = true;
+            await hook();
+          }
+          return target.batch(statements);
+        };
+      }
+      const value: unknown = Reflect.get(target, property, receiver);
+      return typeof value === "function"
+        ? (value as (...args: unknown[]) => unknown).bind(target)
+        : value;
+    },
+  });
+}
