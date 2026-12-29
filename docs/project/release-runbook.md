@@ -70,12 +70,14 @@ corepack enable
 
 1. ブラウザで Cloudflare のダッシュボードにログインし、**アカウント ID** を控える（秘密ではないが、リポジトリには書かない）。
 2. workers.dev の **サブドメイン** を確かめる（URL が `https://fisherman-staging.<サブドメイン>.workers.dev` になる）。
-3. **API トークン** を作る（ダッシュボードの「My Profile」→「API Tokens」→「Create Token」→ カスタムのトークン。画面の名前は要確認）。
+3. **API トークン** を作る（ダッシュボードの「My Profile」→「API Tokens」→「Create Token」→ テンプレートではなく「Start from scratch」（カスタムのトークン）を選ぶ）。
    - 権限: デプロイとマイグレーションに要るものだけ。「Start with an Account policy」（アカウントの権限から始める）を選び、次の 2 つを足す。
-     - **Workers Scripts** を **Edit**（Edit に読み取りも含まれるので、Read は選ばなくてよい）
+     - **Workers Scripts** を **Edit**（Read は選ばなくてよい）
      - **D1** を **Edit**
-   - 「Account」は画面の項目の名前ではなく、権限の種類（アカウント・ゾーン・ユーザー）のうちアカウントの権限、という意味。Cloudflare の公式テンプレート「Edit Cloudflare Workers」も、Workers Scripts には Edit だけを入れている（[API token templates](https://developers.cloudflare.com/fundamentals/api/reference/template/)、2026-12-29 確認）。
-   - これで足りるかは、ステージングで確かめる。足りないと wrangler が権限のエラーを出すので、そのときは統括 PM に、出たエラーの文だけを伝える。
+   - 「Account」は画面の項目の名前ではなく、権限の種類（アカウント・ゾーン・ユーザー）のうちアカウントの権限、という意味。公式ページでは「Edit」を「Write」と書くことがあるが、同じもの。
+   - 根拠（2026-12-29 に PM が確認）: 公式の [Workers roles and permissions](https://developers.cloudflare.com/workers/authorization/workers/) では、Workers Scripts Edit は Editor の役割に当たり、Editor は Worker の中身や設定を読むこともできる。公式テンプレート「Edit Cloudflare Workers」も、Workers Scripts には Write だけを入れている（[API token templates](https://developers.cloudflare.com/fundamentals/api/reference/template/)）。
+   - 注意: 同じ公式ページは、**まだない Worker を初めてデプロイする**（`fisherman-staging`・`fisherman-production` の最初のデプロイ）には、Editor より上の Admin の役割が要る、としている。Workers Scripts Edit だけで作れるかは公式ページから言い切れない。最初のデプロイで権限のエラーが出たら、統括 PM に、出たエラーの文だけを伝える。
+   - ほかの所でも、足りないと wrangler が権限のエラーを出す。そのときも、出たエラーの文だけを伝える。
    - 対象のアカウント: 自分のアカウントだけ。
    - 有効期限: デプロイのたびに短い期限（例: 1 日）で作る。**長くても 2027-01-31 まで** にする（U-07 = 推奨どおり）。
    - 作ったトークンはパスワード管理にだけ保存する。
@@ -686,7 +688,7 @@ pnpm exec wrangler d1 execute <新しい D1 の名前> --remote --file <書き�
 | 所 | 内容 | 扱い |
 |---|---|---|
 | §1.1 | pnpm の入れ方（corepack を想定） | 指示者のパソコンに合わせる |
-| §1.2 | 権限で足りるか（Workers Scripts の Edit・D1 の Edit） | 2026-12-29 に PM が公式ページ（API token templates、Create API token）で権限の名前と画面の選び方を確かめ、§1.2 を直した。足りるかはステージングで確かめる |
+| §1.2 | 権限で足りるか（Workers Scripts の Edit・D1 の Edit。特に、まだない Worker の最初のデプロイ） | 2026-12-29 に PM が公式ページ（Create API token、API token templates、Workers roles and permissions）で権限の名前と画面の選び方を確かめ、§1.2 を直した。最初のデプロイに Admin が要るかは公式ページから言い切れないので、ステージングで確かめる |
 | §3.1 手順 6 | `wrangler.jsonc` に `"build"` がないことの CI の検査（基本設計 §7.6 の 8 では「CI でも検査する」） | 2026-12-28 時点の `ci.yml` にはない。人の目で確かめる |
 | §3.1 手順 8（C-08） | 生成される設定の場所 | 2026-12-28 にローカルで `CLOUDFLARE_ENV=staging pnpm build` を行い、`apps/web/.wrangler/deploy/config.json` が `../../dist/fisherman/wrangler.json` を指すこと、`targetEnvironment` が `staging`、`name` が `fisherman-staging`、`"build"` がないことを確かめた（設計の「`dist/` の中の `wrangler.json`」は `dist/fisherman/wrangler.json`）。本物のデプロイでも同じかは、12/30 に確かめる |
 | §3.2（C-F02） | OpenFreeMap が読みに行くホストが `tiles.openfreemap.org` だけか | ステージングのブラウザで確かめる |
