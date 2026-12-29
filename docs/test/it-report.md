@@ -10,6 +10,8 @@
 - 実行コマンドまたは CI 実行 URL:
   - ステージング: `release-runbook.md` §3.1 の手順でデプロイ、§3.2 のコマンド 2 つ（`curl -sI <URL>/ | grep ...`、`curl -s -o /dev/null -w '%{http_code}\n' <URL>/api/health`）とブラウザの表
   - CI（対象コミットへの main の push）: https://github.com/koki0429/fisherman/actions/runs/52435285718 （3 つのジョブとも success。`lint・型チェック・UT（カバレッジ 100%）・ビルド`: Worker の UT 672 件・画面と共通の UT 826 件がすべて合格、「All files」の行が 4 指標とも 100。`E2E（Playwright / Chromium）`: 25 passed・5 skipped。`シークレットスキャン（gitleaks）`: success）
+- ローカル（Docker）での実行: 行っていない。CI の E2E（開発サーバーとローカル D1）で代えた（`it-spec.md` の対象環境）。
+- Network の記録（HAR）の扱い: 指示者が出した HAR は `docs/release/evidence/` に置かない。Cookie などの個人の情報が入りうるため、この記録には集計（件数・ホスト・状態）だけを書いた。
 - 承認日: （指示者の承認後に記入）
 
 ## 0. ステージングでの経過（事実）
@@ -33,9 +35,9 @@
 
 | 件数 | 合格 | 不合格 | 保留 |
 |---|---|---|---|
-| 33 | 28 | 0 | 5（IT-018・019・022・023・027） |
+| 33 | 27 | 0 | 6（IT-018・019・022・023・026・027） |
 
-- 保留の 5 件は、どれも初回リリースの前に指示者の判断が要る（持ち越しにするか）。持ち越しの案は `docs/release/release-v0.1.0.md` の「持ち越し」。
+- 保留の 6 件は、どれも初回リリースの前に指示者の判断が要る（持ち越しにするか）。持ち越しの案は `docs/release/release-v0.1.0.md` の「持ち越し」。
 - `phase-integration-test` の出口条件は「全ケースが合格」。保留が残るので、指示者が持ち越しを認めた場合に限り、出口条件を満たしたとする。
 
 ## 2. カバレッジ（UT のみ）
@@ -77,10 +79,10 @@
 | IT-020 | FR-042 | 規約 | ステージング #1、E2E-FT-06 | 本文と制定日が出る | 合格 | 指示者の報告（15:38）。CI。UT-FT-150 |
 | IT-021 | FR-043 | 文言 | `pnpm lint`・UT | 直書きがない | 合格 | CI の quality ジョブ（`pnpm lint` を含む）。UT-FT-108 |
 | IT-022 | NFR-001（LCP） | 性能 | Lighthouse（モバイル） | LCP 3 秒以内 | 保留 | 未実施（報告なし） |
-| IT-023 | NFR-001（CPU 時間） | 性能 | ダッシュボードで CPU 時間を見る | 10ms 以内、1102 が出ない | 保留 | 1 回ずつの値（16:06 報告）: `/api/auth/sign-in/social` 23ms、`/api/auth/callback/google` 24ms、`/api/health/db` 19ms、`/api/spots` 7ms。ほかのリクエストは「10ms 以下が大半」（16:12 報告）。エラー 1102 が出たかは報告なし。P50・P99・Max の集計は未実施。既知のリスクとして扱う案（§4・`risk-register.md` R-18） |
+| IT-023 | NFR-001（CPU 時間） | 性能 | Query Builder で CPU 超過のエラーの件数と CPU 時間を見る | CPU 超過のエラー（1102・`exceededCpu`）が出ない（NFR-001 の受入基準）。CPU 時間は参考 | 保留 | 1 回ずつの値（16:06 報告）: `/api/auth/sign-in/social` 23ms、`/api/auth/callback/google` 24ms、`/api/health/db` 19ms、`/api/spots` 7ms。ほかのリクエストは「10ms 以下が大半」（16:12 報告）。エラー 1102（outcome が `exceededCpu`）が出たかは報告なし。P50・P99・Max の集計は未実施。既知のリスクとして扱う案（§4・`risk-register.md` R-18） |
 | IT-024 | NFR-002 | セキュリティ | UT・CI | (1)〜(4)、Cookie、入力の検証、gitleaks | 合格 | UT（`ut-report-auth.md`・`ut-report-features.md`）。CI の gitleaks が success |
 | IT-025 | NFR-002, NFR-005 | HTTP ヘッダー | `curl -sI <URL>/` | 5 行が出る | 合格 | 指示者の報告（15:17）: `strict-transport-security: max-age=31536000`、`content-security-policy`（`img-src`・`connect-src` に `https://tiles.openfreemap.org`、`frame-ancestors 'none'` ほか）、`permissions-policy: geolocation=(), camera=(), microphone=()`、`referrer-policy: strict-origin-when-cross-origin`、`x-content-type-options: nosniff` |
-| IT-026 | FR-014, NFR-002（C-F02・CSP） | 読み込み先 | Network と Console | `tiles.openfreemap.org` だけ。CSP のエラーなし | 合格 | 指示者が出した Network の記録（HAR。16:06）: 地図の画面で 20 件の通信。自分の URL 8 件、`tiles.openfreemap.org` 12 件（styles・fonts・sprites・planet、すべて 200）。ほかのホストなし。Console の CSP のエラーは、表の確認で指示者が問題を報告していないが、エラーの有無の明示の報告はない |
+| IT-026 | FR-014, NFR-002（C-F02・CSP） | 読み込み先 | Network と Console | `tiles.openfreemap.org` だけ。CSP のエラーなし | 保留 | 読み込み先は合格: 指示者が出した Network の記録（HAR。16:06）で、地図の画面の 20 件の通信のうち、自分の URL 8 件、`tiles.openfreemap.org` 12 件（styles・fonts・sprites・planet、すべて 200）。ほかのホストなし。Console の CSP のエラーの有無は報告がない（報告待ち）ので、保留 |
 | IT-027 | NFR-004 | 費用 | ダッシュボード | 支払い情報が登録されていない | 保留 | 報告なし（未確認） |
 | IT-028 | NFR-005 | 個人情報 | UT | 決めた項目だけ | 合格 | UT-AU-006〜011・013・015〜019・023・053、UT-FT-150 |
 | IT-029 | NFR-006 | カバレッジ | CI | 100% | 合格 | CI（run 52435285718）の quality ジョブ |

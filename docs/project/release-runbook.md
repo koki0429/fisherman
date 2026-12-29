@@ -9,9 +9,9 @@
 | 0.5 | 2026-12-28 | Claude（文書担当） | 未承認 | レビューの指摘を反映（自動の監視ができるまでの使用量の見方を §4.3 に足し、§4.1・§6 からそこを指すようにした） |
 | 0.6 | 2026-12-29 | Claude（PM） | 未承認 | §1.2 の API トークンの権限の書き方を、Cloudflare の画面と公式ページに合わせた（指示者の質問を受けて） |
 | 0.7 | 2026-12-29 | Claude（PM） | 未承認 | やりたいこと別の早見表（§0.3）と、手順ごとの「毎回・初回だけ・2 回目から」の印を足した。メンバーの追加・削除・運営者の変更を §7 にまとめ、許可アドレスと運営者は文字を確かめてから入れる形にした（初回の手順 11-2 も）。指示者の依頼とレビューの指摘を受けて |
-| 0.8 | 2026-12-29 | Claude（文書担当） | 未承認 | §0.1 に「パスワード管理」とは何かを足した（指示者の質問を受けて）。§3.2 の「CPU 時間の見方」を、Observability の Query Builder を使う形に直した（Metrics に CPU 時間が出なかったため）。§6 の要確認を、2026-12-29 のステージングの結果で更新した（C-F02・CPU 時間の画面を §6.1 へ、§4.1 の版の名前は v0.1.0 を提案、§1.2 の権限はステージングの初回デプロイが成功）。冒頭の日程を、本番の前倒し（2026-12-29）に合わせた。§4.1 の結合テストの記録の場所と版の名前を書いた |
+| 0.8 | 2026-12-29 | Claude（文書担当） | 未承認 | §0.1 に「パスワード管理」とは何かを足した（指示者の質問を受けて）。§3.2 の「CPU 時間の見方」を、Observability の Query Builder を使う形に直した（Metrics に CPU 時間が出なかったため）。§6 の要確認を、2026-12-29 のステージングの結果で更新した（C-F02・CPU 時間の画面を §6.1 へ、§4.1 の版の名前は v0.1.0 を提案、§1.2 の権限はステージングの初回デプロイが成功）。冒頭と §3.1 手順 5 の日程を、本番の公開日が未定（指示者が決める。利用規約・プライバシーポリシーの制定日の件。`docs/release/release-v0.1.0.md` の既知のリスク）と分かる書き方にした。§4.1 の結合テストの記録の場所と版の名前を書いた。レビューの指摘を反映: §4.2 の表に手順 1 の行を足した（本番の `<今回>` は main の最新ではなく、ステージングで確かめたコミットのハッシュ）。§4.2 の本番のフォルダー名の例と手順 5 の書き方を、日付に依存しない形にした。§3.2 の CPU 時間の見方に、outcome が `exceededCpu` の件数を見る手順を足した。§4.1 の CPU 時間の項目に、指示者が持ち越しを認めた場合を足した。§6 に outcome の項目の名前の要確認を足し、§6.1 の C-F02 に Console の報告待ちを書いた |
 
-この手順書は、指示者が自分のパソコンのターミナルから、ステージング・本番へ手でデプロイし、ログインできる人を変えるためのものです。最初の公開は、ステージングが 2026-12-29 です。本番は 12/31 の予定でしたが、指示者の希望で 2026-12-29 に前倒しします（リリースの承認のあと。`docs/release/release-v0.1.0.md`）（FND-011 の受入基準「指示者が手順書どおりに、自分の端末からステージング・本番へデプロイできる」。CR-004）。
+この手順書は、指示者が自分のパソコンのターミナルから、ステージング・本番へ手でデプロイし、ログインできる人を変えるためのものです。最初の公開は、ステージングが 2026-12-29 です。本番は 12/31 の予定で、指示者は前倒しを希望していますが、公開日はまだ決まっていません（指示者が決める。利用規約・プライバシーポリシーの制定日の件。`docs/release/release-v0.1.0.md` の既知のリスク。本番はリリースの承認のあと）（FND-011 の受入基準「指示者が手順書どおりに、自分の端末からステージング・本番へデプロイできる」。CR-004）。
 
 ## 0. はじめに（必ず読む）
 
@@ -217,7 +217,7 @@ git rev-parse HEAD
 
 **手順 5. 差分の起点（前回デプロイしたコミット）を読む【2 回目から】**
 
-- **初回（その環境にまだデプロイしたことがない）**: 起点がないので、この手順を飛ばし、手順 6 の「初回だけ」を行います。最初のステージング（2026-12-29）と本番（12/31）は、どちらも初回です。
+- **初回（その環境にまだデプロイしたことがない）**: 起点がないので、この手順を飛ばし、手順 6 の「初回だけ」を行います。最初のステージング（2026-12-29）と、本番の最初（v0.1.0。公開日は指示者が決める）は、どちらも初回です。
 - **2 回目から**: パスワード管理のメモの、その環境の最新の行（前回の手順 11-3 で書いたもの）から、前回デプロイしたコミットのハッシュを読みます。以下では `<前回>` と書きます。`docs/release/` の記録と食い違ったら **中止する**。このハッシュが本当に今動いているものかは、トークンを読み込ませたあと（手順 9 の最後）に、`wrangler deployments list` の Message 欄で確かめます（wrangler は install のあとでないと動かないため）。
 
 **手順 6. 差分を確かめる（まだ install もビルドもしない）【毎回。中身は初回と 2 回目からで違う】**
@@ -559,7 +559,12 @@ curl -s -o /dev/null -w '%{http_code}\n' <URL>/api/health
   - ログインの開始（`POST /api/auth/sign-in/social`）と戻り（`GET /api/auth/callback/google`）
   - ログインの確認と D1 を含む API（タイムライン・`/api/health/db` など）
   - 釣り場の一覧（`GET /api/spots`。いちばん重い見込みの 1 つ）と、釣り場の情報の保存
-- 10ms に近い・超えるもの、CPU の超過のエラー（1102 など）が出たら、統括 PM に伝える。
+- CPU の超過のエラーが出たかを、件数で見る（要件 NFR-001 の受入基準は「CPU 超過エラー（1102 など）が出ない」）。公式の [Limits](https://developers.cloudflare.com/workers/platform/limits/) には、CPU 時間の上限を超えたリクエストは、記録の上で invocation の outcome が `exceededCpu` になり、ダッシュボードの「Metrics」の「Errors by outcome」に `Exceeded CPU limit` と出る、とある（2026-12-29 PM 確認）。
+  1. 上の Query Builder で、「Visualization」に `Count`（件数）を選ぶ。
+  2. 絞り込み（Filter）に、outcome の項目が `exceededCpu` に等しい、という条件を足す。**項目の名前（例: `$workers.outcome`）は画面で確かめる**（このページでは未確認。§6）。
+  3. 「Group By」に `$workers.event.request.path` を選び、時間の範囲を合わせて「Run」を押す。0 件ならよい。
+  - 「Metrics」の「Errors by outcome」に `Exceeded CPU limit` があるかも見る。
+- 10ms に近い・超えるもの、CPU の超過のエラー（1102・`exceededCpu`）の件数が 1 件以上あれば、API と時刻を統括 PM に伝える。
 
 ## 4. 本番にデプロイする（初回・2 回目から）
 
@@ -572,7 +577,7 @@ curl -s -o /dev/null -w '%{http_code}\n' <URL>/api/health
 - [ ] 利用規約・プライバシーポリシーの文面を指示者が確認済み（F10）。地図の出典が出る（§3.2 の 4）。天気は MVP に入れていないので、気象データの出典の表示は対象外。
 - [ ] `wrangler.jsonc` の本番の範囲に `REPLACE_WITH_` がない（§2 の PR がマージ済み）。
 - [ ] Google のリダイレクト URI に本番の URL（§1.3 の 3 つ目）があり、テストユーザーがメンバー全員（§7 で増減したときはその人数）。
-- [ ] ステージングで CPU 時間を見て、統括 PM に伝えた（§3.2）。
+- [ ] ステージングで CPU 時間を見て、統括 PM に伝えた（§3.2）（または、指示者が持ち越しを認めた。`release-v0.1.0.md` の持ち越し）。
 - [ ] 無料枠の使用量の監視（FND-013。1 日 1 回の自動実行）は、**CR-006 で初回リリースの後に回した**（2026-12-28 指示者が決定。`change-log.md`）。この初回リリースでは、`phase-release` の出口条件の「使用量の監視が動作していること」を外す。代わりに、本番のデプロイの後と、公開中は数日おきに、§4.3 の「使用量の見方」でダッシュボードの使用量を見る（案）。
 - [ ] 本番用の API トークンの期限が切れていない（U-07）。
 
@@ -582,8 +587,9 @@ curl -s -o /dev/null -w '%{http_code}\n' <URL>/api/health
 
 | 手順 | ステージング | 本番 |
 |---|---|---|
-| 4 | `~/fisherman-deploy-20261230-staging` | 例: `~/fisherman-deploy-20261231-production`。**初回も 2 回目からも**、取り出したあとに、ステージングに出したハッシュと同じであることを `git diff --stat <ステージングに出したハッシュ> <今回>` で確かめる（何も出なければ同じ） |
-| 5 | 起点はメモの `fisherman-staging` の行 | 起点はメモの `fisherman-production` の行（12/31 は初回なので飛ばす） |
+| 1 | main の最新のコミットが PR を経てマージされ、CI が成功していることを確かめ、ハッシュを `<今回>` として控える | `<今回>` は main の最新ではなく、**ステージングで確かめたコミットのハッシュ**（v0.1.0 は `8b83088f899676b67a33bcfd6756c64d2222c283`。`release-v0.1.0.md` の対象コミット）。GitHub では、そのコミットの CI（3 つのジョブ）が成功していることだけを確かめる（main がその後に進んでいてもよい） |
+| 4 | `~/fisherman-deploy-20261230-staging` | 例: `~/fisherman-deploy-<日付>-production`。**初回も 2 回目からも**、取り出したあとに、ステージングに出したハッシュと同じであることを `git diff --stat <ステージングに出したハッシュ> <今回>` で確かめる（手順 1 で同じハッシュを `<今回>` にしたので、何も出なければよい。何か出たら、手順 1 の控え間違いなので中止する） |
+| 5 | 起点はメモの `fisherman-staging` の行 | 起点はメモの `fisherman-production` の行（本番の初回（v0.1.0）は飛ばす） |
 | 6 | `"staging"` の範囲の `REPLACE_WITH_` | `"production"` の範囲の `REPLACE_WITH_` |
 | 7 | `CLOUDFLARE_ENV=staging pnpm build` | `CLOUDFLARE_ENV=production pnpm build` |
 | 8 | `fisherman-staging` | `"targetEnvironment":"production"`、`"name":"fisherman-production"`、`"database_name":"fisherman-production"`、URL は `https://fisherman-production.<サブドメイン>.workers.dev` |
@@ -622,7 +628,7 @@ pnpm exec wrangler d1 migrations apply fisherman-production --env production --r
 ```
 
 ```sh
-# 本番にデプロイし、コミットのハッシュを付ける
+# 本番にデプロイし、コミットのハッシュを付ける（<今回> は手順 1 の本番の行のとおり、ステージングで確かめたハッシュ）
 pnpm exec wrangler deploy --env production --message "<今回>"
 ```
 
@@ -732,6 +738,7 @@ pnpm exec wrangler d1 execute <新しい D1 の名前> --remote --file <書き�
 | §3.1 手順 8（C-08） | 生成される設定の場所 | 2026-12-28 にローカルで `CLOUDFLARE_ENV=staging pnpm build` を行い、`apps/web/.wrangler/deploy/config.json` が `../../dist/fisherman/wrangler.json` を指すこと、`targetEnvironment` が `staging`、`name` が `fisherman-staging`、`"build"` がないことを確かめた（設計の「`dist/` の中の `wrangler.json`」は `dist/fisherman/wrangler.json`）。本物のデプロイでも同じかは、ステージングの最初のデプロイ（2026-12-29）で手順 8 を行って確かめる |
 | §4.1 | リリース記録の版の名前 | `v0.1.0` を PM が提案（`docs/release/release-v0.1.0.md`）。指示者の承認待ち |
 | §4.3 | ダッシュボードで使用量を見る画面と項目の名前（CR-006 の代わりの見方） | 本番のデプロイの後に確かめる |
+| §3.2 | Query Builder で outcome（`exceededCpu`）を絞り込む項目の名前 | 公式の Limits のページに outcome `exceededCpu` の記述はあるが、Query Builder の項目の名前は確かめていない。次に Query Builder を開いたときに画面で確かめる |
 | §7.3 手順 4・§7.4 | 許可アドレスの確かめのコマンドを、macOS（zsh と BSD の grep・tr）で試していない（2026-12-29 に Linux の bash・GNU grep で、正常・空白・全角の文字・連続したコンマ・@ の抜けの例を試した） | 初めて使うときに、指示者の端末で、正しい一覧のとき 0・0・人数と出ることを確かめる。2026-12-29 15:12（Asia/Manila）に、指示者がステージングで §7 を行ってログインに成功したが、手順 4 のコマンドが出した数字は報告されていないので、要確認のまま |
 
 ### 6.1 答えが出たもの（0.2・0.4・0.8 で反映）
@@ -744,7 +751,7 @@ pnpm exec wrangler d1 execute <新しい D1 の名前> --remote --file <書き�
 | §3.1 手順 10 | 空の D1 を書き出したときの動き | 初回で `d1 migrations list` が 3 つとも未適用なら、書き出しを飛ばしてよい |
 | §3.1 手順 5・9・11-3・14（C-10） | デプロイのハッシュをどこで確かめるか | `wrangler deployments list` の `Message` 欄。シークレットの設定のたびに `Secret Change` の行が増える（レビューの指摘。`Message`・`Secret Change` の表示があることは、入っている wrangler 4.176.2 の中身で確かめた） |
 | §5.2 | 書き出したファイルから D1 を戻す手順 | 新しい D1 に `d1 execute --remote --file` で流し込む案（まだ試していない） |
-| §3.2（C-F02） | OpenFreeMap が読みに行くホストが `tiles.openfreemap.org` だけか | だけだった。2026-12-29 にステージングで、指示者が地図の画面の Network の記録（HAR）を出した: 20 件の通信のうち、自分の URL が 8 件、`tiles.openfreemap.org` が 12 件（styles・fonts・sprites・planet、すべて 200）。ほかのホストはない（`docs/test/it-report.md` の IT-026。0.8 で反映） |
+| §3.2（C-F02） | OpenFreeMap が読みに行くホストが `tiles.openfreemap.org` だけか | だけだった。2026-12-29 にステージングで、指示者が地図の画面の Network の記録（HAR）を出した: 20 件の通信のうち、自分の URL が 8 件、`tiles.openfreemap.org` が 12 件（styles・fonts・sprites・planet、すべて 200）。ほかのホストはない（`docs/test/it-report.md` の IT-026。0.8 で反映）。ただし、Console に CSP のエラーがないかの報告はまだない（IT-026 は保留） |
 | §3.2 | CPU 時間を見る画面と項目の名前 | Worker の「Metrics」には出ない（2026-12-29 指示者が確認）。Observability の Query Builder で、`$workers.cpuTimeMs` を `$workers.event.request.path` ごとに見る（公式の [Query Builder](https://developers.cloudflare.com/workers/observability/query-builder/)、2026-12-29 PM 確認。0.8 で §3.2 を直した） |
 | §4.1 | 使用量の監視（FND-013）を公開前に作るか | 作らない。初回リリースの後に回す（CR-006。2026-12-28 21:42（Asia/Manila）、指示者が Claude Duet のタスクのスレッドで「後に回す」と回答。0.4 で反映）。後に作る期限は決めていない |
 
