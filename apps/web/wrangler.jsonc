@@ -41,15 +41,15 @@
       // TODO(FND-011): 指示者の workers.dev のサブドメインと、Google の OAuth のクライアント ID に置き換える
       // （リポジトリは公開なので、この URL も公開される。許可アドレス以外は何も見られない）
       "vars": {
-        "BETTER_AUTH_URL": "https://fisherman-staging.REPLACE_WITH_SUBDOMAIN.workers.dev",
-        "GOOGLE_CLIENT_ID": "REPLACE_WITH_GOOGLE_CLIENT_ID",
+        "BETTER_AUTH_URL": "https://fisherman-staging.k-blacktree2699.workers.dev",
+        "GOOGLE_CLIENT_ID": "1018527197405-tt87akv9us127mtff234eb5o13nfk49k.apps.googleusercontent.com",
       },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "fisherman-staging",
           // TODO(FND-011): Cloudflare アカウント作成後に実際の ID へ置き換える
-          "database_id": "REPLACE_WITH_STAGING_DATABASE_ID",
+          "database_id": "ea49a1ef-8326-4d9f-b10f-b5cb1852f686",
           "migrations_dir": "migrations",
         },
       ],
@@ -58,15 +58,15 @@
       "name": "fisherman-production",
       // TODO(FND-011): staging と同じ
       "vars": {
-        "BETTER_AUTH_URL": "https://fisherman-production.REPLACE_WITH_SUBDOMAIN.workers.dev",
-        "GOOGLE_CLIENT_ID": "REPLACE_WITH_GOOGLE_CLIENT_ID",
+        "BETTER_AUTH_URL": "https://fisherman-production.k-blacktree2699.workers.dev",
+        "GOOGLE_CLIENT_ID": "1018527197405-tt87akv9us127mtff234eb5o13nfk49k.apps.googleusercontent.com",
       },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "fisherman-production",
           // TODO(FND-011): Cloudflare アカウント作成後に実際の ID へ置き換える
-          "database_id": "REPLACE_WITH_PRODUCTION_DATABASE_ID",
+          "database_id": "7afb05de-c1ab-4ba2-8d44-d7431f7dbb4b",
           "migrations_dir": "migrations",
         },
       ],
