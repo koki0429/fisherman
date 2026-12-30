@@ -571,7 +571,7 @@ curl -s -o /dev/null -w '%{http_code}\n' <URL>/api/health
 
 ### 4.1 公開前のチェックリスト（本番の手順の前に、すべて確かめる）
 
-- [ ] `docs/release/release-<版>.md` があり、**指示者のリリースの承認日** が書いてある（書いていなければ本番にデプロイしない。`phase-release`）。版の名前は `v0.1.0`（PM の提案。指示者の承認待ち）。
+- [ ] `docs/release/release-<版>.md` があり、**指示者のリリースの承認日** が書いてある（書いていなければ本番にデプロイしない。`phase-release`）。版の名前は `v0.1.0`（2026-12-30 に指示者が承認）。
 - [ ] ステージングで §3.2 をすべて確かめ、問題がない（または指示者が持ち越しを認めた）。
 - [ ] 本番に出すコミットは、**ステージングで確かめたのと同じコミット**（違うときは、先にそのコミットをステージングに出して §3.2 をやり直す）。
 - [ ] 結合テストが終わり、指示者が結果を承認した（`docs/test/it-spec.md`・`docs/test/it-report.md`）。未解決の Critical・Major の不具合がない。
@@ -737,7 +737,7 @@ pnpm exec wrangler d1 execute <新しい D1 の名前> --remote --file <書き�
 | §1.2 | 権限で足りるか（Workers Scripts の Edit・D1 の Edit。特に、まだない Worker の最初のデプロイ） | 2026-12-29 に PM が公式ページ（Create API token、API token templates、Workers roles and permissions）で権限の名前と画面の選び方を確かめ、§1.2 を直した。最初のデプロイに Admin が要ることは公式ページにあるが、旧来の Workers Scripts Edit で作れるかは言い切れないので、ステージングで確かめる。**2026-12-29**: ステージングの初回デプロイ（まだない Worker `fisherman-staging` が作られる）は成功した（13:55（Asia/Manila）、指示者の報告）。本番の Worker も初回のデプロイで作られるので、本番でも権限のエラーが出ないかを見る |
 | §3.1 手順 6 | `wrangler.jsonc` に `"build"` がないことの CI の検査（基本設計 §7.6 の 8 では「CI でも検査する」） | 2026-12-28 時点の `ci.yml` にはない。人の目で確かめる |
 | §3.1 手順 8（C-08） | 生成される設定の場所 | 2026-12-28 にローカルで `CLOUDFLARE_ENV=staging pnpm build` を行い、`apps/web/.wrangler/deploy/config.json` が `../../dist/fisherman/wrangler.json` を指すこと、`targetEnvironment` が `staging`、`name` が `fisherman-staging`、`"build"` がないことを確かめた（設計の「`dist/` の中の `wrangler.json`」は `dist/fisherman/wrangler.json`）。本物のデプロイでも同じかは、ステージングの最初のデプロイ（2026-12-29）で手順 8 を行って確かめる |
-| §4.1 | リリース記録の版の名前 | `v0.1.0` を PM が提案（`docs/release/release-v0.1.0.md`）。指示者の承認待ち |
+| §4.1 | リリース記録の版の名前 | `v0.1.0`。2026-12-30 08:22 に指示者が承認（`docs/release/release-v0.1.0.md`） |
 | §4.3 | ダッシュボードで使用量を見る画面と項目の名前（CR-006 の代わりの見方） | 本番のデプロイの後に確かめる |
 | §3.2 | Query Builder で outcome（`exceededCpu`）を絞り込む項目の名前 | 公式の Limits のページに outcome `exceededCpu` の記述はあるが、Query Builder の項目の名前は確かめていない。次に Query Builder を開いたときに画面で確かめる |
 | §7.3 手順 4・§7.4 | 許可アドレスの確かめのコマンドを、macOS（zsh と BSD の grep・tr）で試していない（2026-12-29 に Linux の bash・GNU grep で、正常・空白・全角の文字・連続したコンマ・@ の抜けの例を試した） | 初めて使うときに、指示者の端末で、正しい一覧のとき 0・0・人数と出ることを確かめる。2026-12-29 15:12（Asia/Manila）に、指示者がステージングで §7 を行ってログインに成功したが、手順 4 のコマンドが出した数字は報告されていないので、要確認のまま |
