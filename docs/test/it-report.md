@@ -37,7 +37,7 @@
 |---|---|---|---|
 | 33 | 27 | 0 | 6（IT-018・019・022・023・026・027） |
 
-- 保留の 6 件は、2026-12-30 08:22 に指示者が公開後への持ち越しを承認した（`docs/release/release-v0.1.0.md` の「持ち越し」）。IT-026 の Console と IT-027 は、本番のデプロイの前に指示者に伝えてもらう。
+- 保留の 6 件は、2026-12-30 08:22 に指示者が公開後への持ち越しを承認した（`docs/release/release-v0.1.0.md` の「持ち越し」）。IT-026 の Console と IT-027 は、本番のデプロイの前に指示者に伝えてもらう（PM からのお願い。承認の中身ではない）。
 - `phase-integration-test` の出口条件は「全ケースが合格」。保留が残るが、指示者が持ち越しを認めた（2026-12-30 08:22）ので、出口条件を満たしたとする。
 
 ## 2. カバレッジ（UT のみ）
@@ -79,7 +79,7 @@
 | IT-020 | FR-042 | 規約 | ステージング #1、E2E-FT-06 | 本文と制定日が出る | 合格 | 指示者の報告（15:38）。CI。UT-FT-150 |
 | IT-021 | FR-043 | 文言 | `pnpm lint`・UT | 直書きがない | 合格 | CI の quality ジョブ（`pnpm lint` を含む）。UT-FT-108 |
 | IT-022 | NFR-001（LCP） | 性能 | Lighthouse（モバイル） | LCP 3 秒以内 | 保留 | 未実施（報告なし） |
-| IT-023 | NFR-001（CPU 時間） | 性能 | Query Builder で CPU 超過のエラーの件数と CPU 時間を見る | CPU 超過のエラー（1102・`exceededCpu`）が出ない（NFR-001 の受入基準）。CPU 時間は参考 | 保留 | 1 回ずつの値（16:06 報告）: `/api/auth/sign-in/social` 23ms、`/api/auth/callback/google` 24ms、`/api/health/db` 19ms、`/api/spots` 7ms。ほかのリクエストは「10ms 以下が大半」（16:12 報告）。エラー 1102（outcome が `exceededCpu`）が出たかは報告なし。P50・P99・Max の集計は未実施。既知のリスクとして扱う（2026-12-30 08:22 に指示者が承認。§4・`risk-register.md` R-18） |
+| IT-023 | NFR-001（CPU 時間） | 性能 | Query Builder で CPU 超過のエラーの件数と CPU 時間を見る | CPU 超過のエラー（1102・`exceededCpu`）が出ない（NFR-001 の受入基準）。CPU 時間は参考 | 保留 | 1 回ずつの値（16:06 報告）: `/api/auth/sign-in/social` 23ms、`/api/auth/callback/google` 24ms、`/api/health/db` 19ms、`/api/spots` 7ms。ほかのリクエストは「10ms 以下が大半」（16:12 報告）。エラー 1102（outcome が `exceededCpu`）が出たかは報告なし。P50・P99・Max の集計は未実施。既知のリスクとして扱う（2026-12-30 08:22 に指示者が、ログインの CPU 時間を既知のリスクとして見守ることを承認した。ほかの API の値も同じ扱いにするのは PM の案。§4・`risk-register.md` R-18） |
 | IT-024 | NFR-002 | セキュリティ | UT・CI | (1)〜(4)、Cookie、入力の検証、gitleaks | 合格 | UT（`ut-report-auth.md`・`ut-report-features.md`）。CI の gitleaks が success |
 | IT-025 | NFR-002, NFR-005 | HTTP ヘッダー | `curl -sI <URL>/` | 5 行が出る | 合格 | 指示者の報告（15:17）: `strict-transport-security: max-age=31536000`、`content-security-policy`（`img-src`・`connect-src` に `https://tiles.openfreemap.org`、`frame-ancestors 'none'` ほか）、`permissions-policy: geolocation=(), camera=(), microphone=()`、`referrer-policy: strict-origin-when-cross-origin`、`x-content-type-options: nosniff` |
 | IT-026 | FR-014, NFR-002（C-F02・CSP） | 読み込み先 | Network と Console | `tiles.openfreemap.org` だけ。CSP のエラーなし | 保留 | 読み込み先は合格: 指示者が出した Network の記録（HAR。16:06）で、地図の画面の 20 件の通信のうち、自分の URL 8 件、`tiles.openfreemap.org` 12 件（styles・fonts・sprites・planet、すべて 200）。ほかのホストなし。Console の CSP のエラーの有無は報告がない（報告待ち）ので、保留 |
